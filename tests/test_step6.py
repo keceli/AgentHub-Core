@@ -164,6 +164,9 @@ class CodexInstallTest(Env):
             f.write('model = "x"\n[[hooks.Stop]]\n')
         with self.assertRaises(Exception):
             hooks.install_codex(dry_run=True)
+        with open(os.path.join(self.home, "config.toml"), "w") as f:  # Codex's trust record is fine
+            f.write('[hooks.state]\n\n[hooks.state."x@y:plugin.json#hooks[0]:stop:0:0"]\ntrusted_hash = "h"\n')
+        self.assertIn("hook codex SessionStart", hooks.install_codex(dry_run=True))
 
     @unittest.skipUnless(shutil.which("codex"), "codex not installed")
     def test_rules_allow_agent_commands_only(self):

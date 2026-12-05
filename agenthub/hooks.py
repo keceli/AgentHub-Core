@@ -498,7 +498,8 @@ def install_codex(dry_run: bool) -> str:
     if not isinstance(doc, dict):
         raise core.CommandError("%s is not a JSON object; not touching it" % hpath)
     toml = _read_text(os.path.join(home, "config.toml"))
-    if re.search(r"^\s*\[\[?hooks[.\]]", toml, re.M):
+    # Inline hooks are `[hooks]` / `[[hooks.<Event>]]`; `[hooks.state...]` is Codex's trust record.
+    if re.search(r"^\s*\[\[hooks\.|^\s*\[hooks\]|^\s*\[hooks\.(?!state\b)", toml, re.M):
         raise core.CommandError("%s/config.toml defines [hooks] inline; Codex warns when one layer uses both "
                                 "formats. Move them to hooks.json first." % home)
     new = json.dumps(merge_codex_hooks(doc, publish.self_command()), indent=2, ensure_ascii=False) + "\n"

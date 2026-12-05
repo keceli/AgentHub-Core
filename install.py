@@ -266,22 +266,26 @@ def main() -> None:
         print("note: %s is not on PATH; add it to your shell profile" % bindir)
     if a.no_hooks:
         print("hooks: skipped (--no-hooks)")
-    elif shutil.which("claude") or os.path.isdir(os.path.join(os.path.expanduser("~"), ".claude")):
-        install_claude_hooks(wp, a.no_prompt)
+    else:
+        home = os.path.expanduser("~")
+        if shutil.which("claude") or os.path.isdir(os.path.join(home, ".claude")):
+            install_hooks(wp, "claude-code", "~/.claude/settings.json (hooks and allow rules)", a.no_prompt)
+        if shutil.which("codex") or os.path.isdir(os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")):
+            install_hooks(wp, "codex", "~/.codex/hooks.json and ~/.codex/rules/agenthub.rules", a.no_prompt)
     print("doctor:", flush=True)
     subprocess.run([wp, "doctor"], env=dict(os.environ, AGENTHUB_HOST=host))
 
 
-def install_claude_hooks(wp: str, no_prompt: bool) -> None:
-    """Show the settings.json change; apply it after confirmation (or directly with --no-prompt)."""
+def install_hooks(wp: str, harness: str, what: str, no_prompt: bool) -> None:
+    """Show the change to the harness's files; apply it after confirmation (or directly with --no-prompt)."""
     def hooks_cmd(*extra):
-        return subprocess.run([wp, "hooks", "install", "claude-code"] + list(extra),
+        return subprocess.run([wp, "hooks", "install", harness] + list(extra),
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode()
     if not no_prompt:
-        print("Claude Code hooks and allow rules: proposed change to ~/.claude/settings.json:")
+        print("%s: proposed change to %s:" % (harness, what))
         print(hooks_cmd("--dry-run"))
         if not ask("Apply it (a backup is made first)? (y/N)", "n").lower().startswith("y"):
-            print("hooks: not installed; run `agenthub hooks install claude-code` later")
+            print("%s hooks: not installed; run `agenthub hooks install %s` later" % (harness, harness))
             return
     print(hooks_cmd())
 
