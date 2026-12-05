@@ -169,6 +169,18 @@ def _human_credentials(cfg: dict, r: Report) -> None:
         r.add(OK, "no sign-in as %s found for gh, GH_TOKEN/GITHUB_TOKEN or ~/.git-credentials" % human)
 
 
+def _login_shell_which(prog: str) -> str:
+    """PATH as a login shell sets it (a bare `ssh host cmd` shell often lacks ~/.local/bin)."""
+    shell = os.environ.get("SHELL") or "/bin/sh"
+    try:
+        p = subprocess.run([shell, "-lc", "command -v %s" % prog], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=10)
+        out = p.stdout.decode("utf-8", "replace").strip().splitlines()
+        return out[-1] if p.returncode == 0 and out and out[-1].startswith("/") else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def run(cfg: dict) -> Report:
     r = Report()
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -179,9 +191,9 @@ def run(cfg: dict) -> Report:
     if not os.path.exists(w):
         r.add(FAIL, "wrapper %s missing: re-run the installer" % w)
     else:
-        found = shutil.which("agenthub")
+        found = shutil.which("agenthub") or _login_shell_which("agenthub")
         if not found:
-            r.add(WARN, "%s is not on PATH" % os.path.dirname(w))
+            r.add(WARN, "%s is not on PATH (not even in a login shell)" % os.path.dirname(w))
         elif os.path.realpath(found) != os.path.realpath(w):
             r.add(FAIL, "`agenthub` on PATH is %s, not the installed wrapper %s" % (found, w))
         else:

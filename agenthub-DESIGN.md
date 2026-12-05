@@ -332,6 +332,12 @@ so `stale` marks appear when no agent is publishing. It opens no issues. It chec
 a pinned commit for the renderer, and declares minimal `permissions:` (contents write only). About 6
 one-minute runs a day. Pushing a workflow file needs a permission the agents' token must not have:
 hand the file to Murat to add through the GitHub web UI while signed in as `keceli-agents`.
+As built: the template is `workflow/registry.yml` in the code repo (`__CODE_COMMIT__` is the pinned
+commit). It runs at minute 17 every 4 hours, plus `workflow_dispatch` for a manual test run; it never
+triggers on push. It pins `actions/checkout` by SHA, runs the renderer with `python3 -I` from the
+code checkout (nothing from the data repo is imported), commits only `REGISTRY.md` and only when it
+changed, and on a rejected push re-fetches, re-renders and retries (5 attempts). The code repo must be
+public (or readable by the Action) at the pinned commit.
 
 ## 9. Setup, accounts, token
 
