@@ -21,6 +21,10 @@ MODEL_HELP = """model commands:
 human commands:
   ls [--all]            what runs where
   inbox [--agent A] [--peek]
+  doctor                check this machine
+  setup-remote <alias>  set up another machine over ssh      (refuses inside an agent session)
+  upgrade [--remote A]  update the installed copy            (refuses inside an agent session)
+  rotate                replace the token everywhere          (refuses inside an agent session)
   hooks install claude-code [--dry-run]
 internal:
   hook, watch, publish, session-start, session-end, git-credential
@@ -199,6 +203,40 @@ def cmd_refresh(a):
         print("refresh: %s" % r)
 
 
+def cmd_doctor(a):
+    from . import doctor
+    r = doctor.run(_cfg())
+    print(r.text())
+    return 1 if r.failed else 0
+
+
+def cmd_setup_remote(a):
+    from . import remote
+    opts = {}
+    if a.redact_cwd:
+        opts["redact_cwd"] = "on"
+    if a.no_artifacts:
+        opts["artifacts"] = "off"
+    if a.no_excerpts:
+        opts["excerpts"] = "off"
+    return remote.setup_remote(_cfg(), a.alias, a.host, opts, a.yes)
+
+
+def cmd_upgrade(a):
+    from . import remote
+    return remote.upgrade(_cfg(), a.remote, a.source, not a.no_pull)
+
+
+def cmd_rotate(a):
+    from . import remote
+    return remote.rotate(_cfg(), a.token_stdin, a.expires)
+
+
+def cmd_config_merge(a):
+    from . import remote
+    return remote.config_merge(_cfg())
+
+
 def cmd_watch(a):
     from . import watcher
     return watcher.run(a.session_id)
@@ -264,6 +302,27 @@ def build_parser():
     s.add_argument("--agent", help="whose inbox (default: this session's agent)")
     s.add_argument("--peek", action="store_true", help="do not mark items as delivered")
     s.set_defaults(fn=cmd_inbox)
+    s = sub.add_parser("doctor", help="check this machine's setup")
+    s.set_defaults(fn=cmd_doctor)
+    s = sub.add_parser("setup-remote", help="(human) set up another machine over ssh")
+    s.add_argument("alias", help="ssh alias of the machine")
+    s.add_argument("--host", help="host name for agents there (default: the alias)")
+    s.add_argument("--redact-cwd", action="store_true", help="publish only project names, not paths")
+    s.add_argument("--no-artifacts", action="store_true")
+    s.add_argument("--no-excerpts", action="store_true", help="inbox shows titles only")
+    s.add_argument("--yes", action="store_true", help="do not ask; use the options given")
+    s.set_defaults(fn=cmd_setup_remote)
+    s = sub.add_parser("upgrade", help="(human) update the installed copy here, or on --remote ALIAS")
+    s.add_argument("--remote", metavar="ALIAS")
+    s.add_argument("--from", dest="source", metavar="PATH", help="AgentHubCode checkout (default: where it was installed from)")
+    s.add_argument("--no-pull", action="store_true", help="do not git pull the checkout first")
+    s.set_defaults(fn=cmd_upgrade)
+    s = sub.add_parser("rotate", help="(human) replace the token here and on every known host")
+    s.add_argument("--token-stdin", action="store_true", help="read the new token from stdin")
+    s.add_argument("--expires", help="YYYY-MM-DD or never")
+    s.set_defaults(fn=cmd_rotate)
+    s = sub.add_parser("config-merge", help="(internal, human) merge a config sent by rotate")
+    s.set_defaults(fn=cmd_config_merge)
     s = sub.add_parser("refresh", help="(internal) refresh the issue cache and inboxes")
     s.add_argument("--quiet", action="store_true")
     s.set_defaults(fn=cmd_refresh)
@@ -318,8 +377,8 @@ def main(argv=None) -> int:
         sys.stderr.write("agenthub: %s\n" % e)
         return 1
     except Exception as e:
-        from . import github, issues
-        if not isinstance(e, (github.APIError, issues.IssueError)):
+        from . import github, issues, remote
+        if not isinstance(e, (github.APIError, issues.IssueError, util.HumanOnly, remote.RemoteError)):
             raise
         sys.stderr.write("agenthub: %s\n" % e)
         return 1

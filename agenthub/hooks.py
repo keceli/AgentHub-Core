@@ -268,9 +268,26 @@ def claude_hook_entries(cmd: str) -> dict:
     return hooks
 
 
+# Commands an agent may run without a permission prompt. Human-only commands (setup-remote,
+# upgrade, rotate, install) are deliberately absent. Rule syntax checked against the Claude Code
+# permissions docs: "Bash(cmd sub *)" matches "cmd sub ..." and bare "cmd sub", not an absolute path.
+AGENT_COMMANDS = ("status", "ask", "tell", "reply", "read", "save", "done", "wait", "inbox")
+ALLOW_RULES = ["Bash(agenthub %s *)" % c for c in AGENT_COMMANDS]
+
+
 def merge_claude_settings(settings: dict, cmd: str) -> dict:
-    """Return a copy of settings with agenthub's hooks replaced/added and everything else kept."""
+    """Return a copy of settings with agenthub's hooks replaced/added, its allow rules added,
+    and everything else kept."""
     out = json.loads(json.dumps(settings))
+    perms = out.get("permissions")
+    if not isinstance(perms, dict):
+        perms = {}
+    allow = perms.get("allow")
+    if not isinstance(allow, list):
+        allow = []
+    allow = allow + [r for r in ALLOW_RULES if r not in allow]
+    perms["allow"] = allow
+    out["permissions"] = perms
     hooks = out.get("hooks")
     if not isinstance(hooks, dict):
         hooks = {}

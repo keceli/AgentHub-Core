@@ -163,6 +163,15 @@ def ask(prompt: str, default: str = "") -> str:
 
 def configure(a) -> dict:
     cfg = config.load()
+    if a.merge_config:
+        path = a.merge_config if os.path.isabs(a.merge_config) else os.path.join(SRC, a.merge_config)
+        with open(path, encoding="utf-8") as f:
+            cfg = config.merge_incoming(cfg, f.read())
+    if a.upgrade:
+        if not cfg.get("host." + config.machine_key()) and not os.environ.get("AGENTHUB_HOST"):
+            die("--upgrade on a machine that is not set up; run the installer (or setup-remote) instead")
+        config.save(cfg)
+        return cfg
     if a.data_repo:
         cfg["data_repo"] = a.data_repo
     key = config.machine_key()
@@ -185,17 +194,36 @@ def configure(a) -> dict:
                 die("no token given")
             cfg["token"] = tok
             while True:
-                exp = ask("Token expiry date (YYYY-MM-DD)")
+                exp = ask("Token expiry date (YYYY-MM-DD, or never)", "never")
                 try:
-                    datetime.date.fromisoformat(exp)
+                    if exp != "never":
+                        datetime.date.fromisoformat(exp)
                     break
                 except ValueError:
-                    print("please use YYYY-MM-DD")
+                    print("please use YYYY-MM-DD or never")
             cfg["token_expires"] = exp
     elif not cfg.get("token") and cfg["data_repo"].startswith("https://"):
         die("--no-prompt but the config holds no token (setup-remote sends it first)")
+    for kv in a.set or []:
+        k, _, v = kv.partition("=")
+        if k not in config.OPTIONS or v not in ("on", "off"):
+            die("--set expects one of %s with =on or =off, not %r" % (", ".join(sorted(config.OPTIONS)), kv))
+        cfg["%s.%s" % (k, host)] = v
     config.save(cfg)
     return cfg
+
+
+def prune_versions(keep_dir: str, keep: int = 3) -> None:
+    """Remove old pinned copies, keeping the current one and the newest few."""
+    root = config.data_dir()
+    dirs = [os.path.join(root, d) for d in os.listdir(root)
+            if re.match(r"^\d+\.\d+\.\d+-", d) and ".tmp-" not in d and os.path.isdir(os.path.join(root, d))]
+    dirs.sort(key=lambda d: os.stat(d).st_mtime, reverse=True)
+    for d in dirs[keep:]:
+        if os.path.realpath(d) == os.path.realpath(keep_dir):
+            continue
+        _make_writable(d)
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def main() -> None:
@@ -207,7 +235,14 @@ def main() -> None:
     p.add_argument("--no-prompt", action="store_true")
     p.add_argument("--no-clone", action="store_true")
     p.add_argument("--no-hooks", action="store_true", help="do not touch harness settings")
+    p.add_argument("--merge-config", help="(setup-remote) shareable config to merge in")
+    p.add_argument("--set", action="append", metavar="OPTION=on|off", help="per-machine option, e.g. redact_cwd=on")
+    p.add_argument("--upgrade", action="store_true", help="keep the config; replace the code")
     a = p.parse_args()
+    try:
+        util.require_human("install")
+    except util.HumanOnly as e:
+        die(str(e))
 
     wp = wrapper_path()
     check_no_shadow(wp)
@@ -220,7 +255,8 @@ def main() -> None:
     host = config.host_name(cfg)
     print("config %s, host name %s" % (config.config_path(), host))
 
-    if not a.no_clone:
+    prune_versions(dest)
+    if not a.no_clone and not a.upgrade:
         print("cloning the data repo and listing agents:", flush=True)
         r = subprocess.run([wp, "ls"], env=dict(os.environ, AGENTHUB_HOST=host))
         if r.returncode != 0:
@@ -232,7 +268,8 @@ def main() -> None:
         print("hooks: skipped (--no-hooks)")
     elif shutil.which("claude") or os.path.isdir(os.path.join(os.path.expanduser("~"), ".claude")):
         install_claude_hooks(wp, a.no_prompt)
-    print("doctor: not yet (build step 4)")
+    print("doctor:", flush=True)
+    subprocess.run([wp, "doctor"], env=dict(os.environ, AGENTHUB_HOST=host))
 
 
 def install_claude_hooks(wp: str, no_prompt: bool) -> None:
@@ -241,7 +278,7 @@ def install_claude_hooks(wp: str, no_prompt: bool) -> None:
         return subprocess.run([wp, "hooks", "install", "claude-code"] + list(extra),
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode()
     if not no_prompt:
-        print("Claude Code hooks: proposed change to ~/.claude/settings.json:")
+        print("Claude Code hooks and allow rules: proposed change to ~/.claude/settings.json:")
         print(hooks_cmd("--dry-run"))
         if not ask("Apply it (a backup is made first)? (y/N)", "n").lower().startswith("y"):
             print("hooks: not installed; run `agenthub hooks install claude-code` later")

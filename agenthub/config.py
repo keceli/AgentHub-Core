@@ -146,5 +146,29 @@ def repo_web_url(cfg: dict) -> str:
     return ""
 
 
+# Keys that are the same on every machine; everything else is per machine and never sent.
+GLOBAL_KEYS = ("token", "token_expires", "data_repo", "bot_user", "human", "api_url", "github_repo")
+
+
+def shareable(cfg: dict) -> str:
+    """The part of the config sent to another machine (setup-remote, rotate)."""
+    return dump({k: v for k, v in cfg.items() if k in GLOBAL_KEYS})
+
+
+def merge_incoming(cfg: dict, incoming_text: str) -> dict:
+    """Take the global keys from another machine's config; keep this machine's own entries
+    (host names, aliases, options), which may belong to several machines sharing $HOME."""
+    inc = {}
+    for line in incoming_text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            if k.strip() in GLOBAL_KEYS:
+                inc[k.strip()] = v.strip()
+    out = dict(cfg)
+    out.update(inc)
+    return out
+
+
 def state_dir(host: str) -> str:
     return os.path.join(state_root(), host)

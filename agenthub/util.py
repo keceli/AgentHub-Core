@@ -95,3 +95,33 @@ def mtime(path: str) -> float | None:
         return os.stat(path).st_mtime
     except OSError:
         return None
+
+
+# Environment variables that show a process runs inside a coding-agent session.
+# Claude Code: verified (its shell tool sets CLAUDECODE and CLAUDE_CODE_SESSION_ID).
+# Codex / OpenCode: candidates, to be verified in step 6.
+AGENT_ENV_MARKERS = (
+    "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "AGENTHUB_AGENT",
+    "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID", "OPENCODE", "OPENCODE_SESSION_ID",
+)
+
+
+def agent_session_marker() -> str:
+    """Name of the first agent-session variable set in the environment, or ''."""
+    for v in AGENT_ENV_MARKERS:
+        if os.environ.get(v):
+            return v
+    return ""
+
+
+class HumanOnly(Exception):
+    pass
+
+
+def require_human(command: str) -> None:
+    """Human-only commands refuse to run from an agent's shell. A guardrail against an agent
+    reinstalling or reconfiguring the tool on its own; not a security boundary."""
+    m = agent_session_marker()
+    if m:
+        raise HumanOnly("`%s` is for the human: run it in your own terminal, not from an agent session "
+                        "(detected %s in the environment)" % (command, m))

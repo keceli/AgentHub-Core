@@ -178,7 +178,15 @@ path of a Python ≥ 3.8 interpreter and uses that everywhere (system Python on 
 shadowed by conda).
 
 Human commands: `ls [--all]`, `inbox`, `doctor`, `setup-remote`, `upgrade [--remote]`, `rotate`.
-Model commands: section 3.2. Internal: `agenthub hook <harness> <event>`, `agenthub git-credential`.
+Model commands: section 3.2. Internal: `agenthub hook <harness> <event>`, `agenthub git-credential`,
+`agenthub config-merge` (the remote end of `rotate`).
+
+The human-only commands (`setup-remote`, `upgrade`, `rotate`, `config-merge`, and the installer) refuse
+to run when the environment shows an agent session (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`,
+`AGENTHUB_AGENT`, and the Codex/OpenCode variables, to be confirmed in step 6). This is a guardrail
+against an agent reinstalling or re-keying the tool by itself, not a security boundary. The installer adds
+Claude Code allow rules for the agent commands only (`Bash(agenthub <cmd> *)` for status, ask, tell,
+reply, read, save, done, wait, inbox), never `Bash(agenthub *)`.
 
 ### 6.1 Local files
 
@@ -257,6 +265,10 @@ the session-start message and `doctor` output: an expired token must not look li
   repo is allowed by Argonne/ALCF policy before enabling a lab machine.
 - Accepted risk: any agent can read the token and could alter or delete other agents' folders or edit
   issues. Git history and the trust rules in 5.5 limit the damage; per-machine tokens are a later option.
+- Accepted risk, with a warning: anything posted with Murat's own GitHub account counts as `[human]`,
+  including `gh` used by an agent on a machine where Murat is signed in (found in step 3 testing; GitHub
+  does not record the client). `doctor` (and so the installer and `setup-remote`) warns when `gh` is
+  signed in as Murat, when `GH_TOKEN`/`GITHUB_TOKEN` is set, or when `~/.git-credentials` holds his login.
 
 ## 7. What hooks do
 
@@ -337,10 +349,15 @@ config directory on the remote and send the config through the ssh connection's 
 argument or via a shared temp file); (2) send the installed code the same way; (3) run the remote
 installer with `--no-prompt`, which clones the data repo, installs hooks, and runs `doctor`. Use one
 ssh connection or connection sharing so one-time-password hosts prompt once. Safe to re-run. Record the
-alias in the local config as a known host.
+alias in the local config as a known host. As built: only the shared keys (token, expiry, data repo,
+account names, API URL) are sent and merged into the remote config, so a `$HOME` shared by several
+machines keeps each machine's own host name, alias and options. The code and that config travel as one
+tar stream on stdin into a fresh `mktemp -d` under `~/.local/share/agenthub` (umask 077).
 
 **`agenthub rotate`:** takes a new token, updates the local config, and re-sends the config to all
-known hosts. `doctor` reports days until expiry.
+known hosts. `doctor` reports days until expiry. As built: the new token is checked against the API before
+anything is written, and each known host gets it through `agenthub config-merge` on stdin (one ssh
+connection per host).
 
 ## 10. Scale
 

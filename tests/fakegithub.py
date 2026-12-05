@@ -104,6 +104,8 @@ class FakeGitHub:
                     return
                 u = urllib.parse.urlparse(self.path)
                 q = dict(urllib.parse.parse_qsl(u.query))
+                if u.path == "/repos/o/r":
+                    return self._send(200, {"full_name": "o/r", "permissions": {"push": True}})
                 if re.match(r"^/repos/o/r/issues$", u.path):
                     with gh.lock:
                         items = [dict(i) for i in gh.issues.values()]
