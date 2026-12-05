@@ -18,7 +18,7 @@ def detect_tmux() -> str:
         return ""
     try:
         out = subprocess.run(["tmux", "display-message", "-p", "-t", pane, "#S:#I.#P"],
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2).stdout.decode().strip()
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=0.5).stdout.decode().strip()
     except (OSError, subprocess.SubprocessError):
         return ""
     return out if _TMUX_OK.match(out) else ""  # unusual session names: leave it out rather than break the row
@@ -77,12 +77,18 @@ def session_start(cfg: dict, harness: str, session_id: str, pid: int, cwd: str, 
     return agent
 
 
-def session_end(cfg: dict, session_id: str) -> str | None:
+def session_end(cfg: dict, session_id: str, handover: bool = False) -> str | None:
+    """End a session. ``handover``: the same harness process continues under a new session
+    (/clear, /resume): keep the claim and the published state; the next start takes over."""
     host = config.host_name(cfg)
     rec = sessions.load_record(host, session_id)
-    if not rec or not rec.get("agent"):
+    if not rec or not rec.get("agent") or rec.get("ended"):
         return None
     agent = rec["agent"]
+    if handover:
+        rec["ended"] = True
+        sessions.save_record(host, rec)
+        return agent
     state = "done" if rec.get("state") == "done" else "stopped"
     rec.update({"ended": True, "state": state})
     sessions.save_record(host, rec)
@@ -94,13 +100,18 @@ def session_end(cfg: dict, session_id: str) -> str | None:
     return agent
 
 
-def set_state(cfg: dict, session_id: str, state: str) -> str | None:
-    """Change a live session's state (used by hooks). ``done`` is kept until the next turn."""
+def set_state(cfg: dict, session_id: str, state: str, keep_done: bool = False,
+              only_from: tuple = ()) -> str | None:
+    """Change a live session's state (used by hooks).
+
+    keep_done: leave ``done`` alone (turn end after `agenthub done`).
+    only_from: change only if the current state is one of these (e.g. clear ``waiting``)."""
     host = config.host_name(cfg)
     rec = sessions.load_record(host, session_id)
-    if not rec or not rec.get("agent") or state not in statusfile.STATES:
+    if not rec or not rec.get("agent") or rec.get("ended") or state not in statusfile.STATES:
         return None
-    if rec.get("state") == state:
+    cur = rec.get("state")
+    if cur == state or (keep_done and cur == "done") or (only_from and cur not in only_from):
         return rec["agent"]
     rec["state"] = state
     sessions.save_record(host, rec)

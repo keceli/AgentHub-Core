@@ -64,8 +64,18 @@ class Env(unittest.TestCase):
         self.cfg = config.load()
         self.proj = os.path.join(self.tmp, "work", "mlp")
         os.makedirs(self.proj)
+        self._procs = []
+
+    def live_pid(self) -> int:
+        """A live process standing in for a separate harness process."""
+        p = subprocess.Popen(["sleep", "300"])
+        self._procs.append(p)
+        return p.pid
 
     def tearDown(self):
+        for p in self._procs:
+            p.kill()
+            p.wait()
         os.environ.clear()
         os.environ.update(self.saved)
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -90,7 +100,8 @@ class Env(unittest.TestCase):
         return p
 
     def start(self, sid=UUID, pid=None, cwd=None):
-        return core.session_start(self.cfg, "claude-code", sid, pid or os.getpid(), cwd or self.proj, tmux="", job="")
+        return core.session_start(self.cfg, "claude-code", sid, pid or self.live_pid(), cwd or self.proj,
+                                  tmux="", job="")
 
 
 # ---------------------------------------------------------------------------- renderer
@@ -550,7 +561,7 @@ class InstallTest(Env):
         helpers = subprocess.run(["git", "-C", clone, "config", "--get-all", "credential.helper"],
                                  stdout=subprocess.PIPE).stdout.decode().splitlines()
         self.assertEqual(helpers[0], "")
-        self.assertIn(os.path.join(dest, "agenthub.py"), helpers[1])
+        self.assertEqual(helpers[1], "!" + wrapper + " git-credential")
         # Re-running is safe.
         self.assertEqual(self.run_install().returncode, 0)
 

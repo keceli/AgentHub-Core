@@ -1,0 +1,296 @@
+"""Harness hooks: ``agenthub hook <harness> <event>`` with the event JSON on stdin (design 6.6, 7).
+
+Rules: return within about a second, never exit non-zero, never print errors into the session.
+No network work here: hooks write to queue/ and start at most one detached publisher.
+Errors go to agenthub.log only.
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import signal
+import subprocess
+import sys
+import traceback
+
+from . import config, core, publish, sessions, util
+
+MAX_INPUT = 1 << 20
+
+# Settings timeouts (what Claude Code enforces) and our own, tighter, internal budgets.
+SETTINGS_TIMEOUT = {"SessionStart": 3, "UserPromptSubmit": 3, "Stop": 3, "StopFailure": 3, "SessionEnd": 10}
+ASYNC_TIMEOUT = 10
+INTERNAL_BUDGET = {"SessionEnd": 5.0}
+DEFAULT_BUDGET = 1.5
+
+
+class HookTimeout(BaseException):
+    """Raised by the watchdog; BaseException so ordinary error handling does not swallow it."""
+
+
+def _on_alarm(signum, frame):
+    raise HookTimeout()
+
+# Claude Code notification types (hooks reference, Notification event).
+WAITING_NOTIFICATIONS = ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog")
+IDLE_NOTIFICATIONS = ("idle_prompt",)
+
+
+def _read_input() -> dict:
+    try:
+        raw = sys.stdin.read(MAX_INPUT)
+        d = json.loads(raw) if raw.strip() else {}
+        return d if isinstance(d, dict) else {}
+    except (ValueError, OSError):
+        return {}
+
+
+def harness_pid() -> int:
+    """Pid of the Claude Code process: CLAUDE_PID if set, else the nearest 'claude' ancestor."""
+    v = os.environ.get("CLAUDE_PID", "")
+    if v.isdigit() and util.pid_alive(int(v)):
+        return int(v)
+    pid = os.getppid()
+    for _ in range(6):
+        try:
+            out = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=0.3).stdout.decode().strip()
+        except (OSError, subprocess.SubprocessError):
+            break
+        if not out:
+            break
+        ppid, comm = out.split(None, 1) if " " in out else (out, "")
+        if os.path.basename(comm.strip()) in ("claude", "node", "claude-code"):
+            return pid
+        if not ppid.isdigit() or int(ppid) <= 1:
+            break
+        pid = int(ppid)
+    return os.getppid()
+
+
+def is_registrable_claude(d: dict) -> tuple:
+    """(ok, reason). Subagents/teammates carry agent_id; non-interactive runs use an sdk entrypoint."""
+    if d.get("agent_id"):
+        return False, "subagent %s" % d.get("agent_type", "")
+    ep = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "")
+    if ep.startswith("sdk"):  # `claude -p` reports sdk-cli; Agent SDK sdk-ts / sdk-py. VERIFY in session.
+        return False, "non-interactive (%s)" % ep
+    return True, ""
+
+
+def _context_message(cfg: dict, agent: str) -> str:
+    lines = [
+        "agenthub: this session is registered as agent %s (see REGISTRY.md in the data repo)." % agent,
+        "Run these from your shell tool:",
+        '  agenthub status "one line"   at milestones',
+        '  agenthub save <file>         to keep a small artifact (< 1 MB)',
+        '  agenthub done "one line"     when the task is finished',
+        "Never put secrets in status lines, messages or artifacts.",
+    ]
+    exp = cfg.get("token_expires", "")
+    try:
+        days = (datetime.date.fromisoformat(exp) - datetime.date.today()).days
+        if days < 0:
+            lines.append("WARNING: the agenthub token expired on %s; tell the user to run `agenthub rotate`." % exp)
+        elif days <= 14:
+            lines.append("WARNING: the agenthub token expires in %d days (%s); tell the user." % (days, exp))
+    except ValueError:
+        pass
+    host = config.host_name(cfg)
+    if os.path.exists(os.path.join(publish.cache_dir(host), "auth-failed")):
+        lines.append("WARNING: the last GitHub API call returned 401 (token expired or revoked); tell the user.")
+    return "\n".join(lines)
+
+
+def _env_file_export(agent: str) -> None:
+    ef = os.environ.get("CLAUDE_ENV_FILE")
+    if ef:
+        with open(ef, "a", encoding="utf-8") as f:
+            f.write("export AGENTHUB_AGENT=%s\n" % agent)  # agent names match [a-z0-9._/-]: no quoting needed
+
+
+def claude_code(event: str, d: dict) -> str:
+    """Handle one Claude Code hook event. Returns text for stdout (added to context where supported)."""
+    cfg = config.load()
+    host = config.host_name(cfg)
+    sid = d.get("session_id", "")
+    if not sid:
+        return ""
+    in_subagent = bool(d.get("agent_id"))
+
+    if event == "SessionStart":
+        ok, why = is_registrable_claude(d)
+        if not ok:
+            publish.log(host, "SessionStart %s not registered: %s" % (sid, why))
+            return ""
+        agent = core.session_start(cfg, "claude-code", sid, harness_pid(), d.get("cwd") or os.getcwd(),
+                                   d.get("source", "startup"))
+        _env_file_export(agent)
+        publish.log(host, "SessionStart %s source=%s pid=%s entrypoint=%s -> %s" % (
+            sid, d.get("source"), harness_pid(), os.environ.get("CLAUDE_CODE_ENTRYPOINT", ""), agent))
+        return _context_message(cfg, agent)
+
+    rec = sessions.load_record(host, sid)
+    if rec is None:
+        if event == "UserPromptSubmit" and not in_subagent and is_registrable_claude(d)[0]:
+            # Hooks installed mid-session: register now.
+            agent = core.session_start(cfg, "claude-code", sid, harness_pid(), d.get("cwd") or os.getcwd(), "late")
+            return _context_message(cfg, agent)
+        return ""
+
+    if event == "UserPromptSubmit":
+        if not in_subagent:
+            core.set_state(cfg, sid, "active")
+        return ""  # step 3: deliver inbox items from the cache here
+    if event in ("PostToolUse", "PostToolUseFailure"):
+        core.heartbeat(cfg, sid)
+        if event == "PostToolUseFailure" and d.get("is_interrupt") and not in_subagent:
+            core.set_state(cfg, sid, "idle", keep_done=True)  # Esc during a tool: Stop will not fire
+        else:
+            core.set_state(cfg, sid, "active", only_from=("waiting",))
+        return ""
+    if event in ("PermissionRequest", "Elicitation"):
+        core.set_state(cfg, sid, "waiting", keep_done=True)
+        return ""
+    if event == "ElicitationResult":
+        core.set_state(cfg, sid, "active", only_from=("waiting",))
+        return ""
+    if event == "Notification":
+        nt = d.get("notification_type", "")
+        if nt in WAITING_NOTIFICATIONS:
+            core.set_state(cfg, sid, "waiting", keep_done=True)
+        elif nt in IDLE_NOTIFICATIONS:
+            core.set_state(cfg, sid, "idle", keep_done=True)
+        return ""
+    if event in ("Stop", "StopFailure"):
+        core.set_state(cfg, sid, "idle", keep_done=True)
+        return ""
+    if event == "SessionEnd":
+        reason = d.get("reason", "")
+        core.session_end(cfg, sid, handover=reason in ("clear", "resume"))
+        publish.log(host, "SessionEnd %s reason=%s" % (sid, reason))
+        return ""
+    return ""
+
+
+def run(harness: str, event: str) -> int:
+    """Entry point for `agenthub hook`. Always exits 0 and prints only context text."""
+    budget = INTERNAL_BUDGET.get(event, DEFAULT_BUDGET)
+    try:
+        signal.signal(signal.SIGALRM, _on_alarm)
+        signal.setitimer(signal.ITIMER_REAL, budget)
+        try:
+            d = _read_input()
+            out = claude_code(event, d) if harness == "claude-code" else ""
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        if out:
+            sys.stdout.write(out + "\n")
+    except HookTimeout:
+        try:
+            cfg = config.load()
+            publish.log(config.host_name(cfg), "hook %s %s gave up after %.1f s" % (harness, event, budget))
+        except Exception:
+            pass
+    except Exception:
+        try:
+            cfg = config.load()
+            publish.log(config.host_name(cfg), "hook %s %s error: %s" % (
+                harness, event, traceback.format_exc().replace("\n", " | ")[-1500:]))
+        except Exception:
+            pass
+    return 0
+
+
+# ---------------------------------------------------------------- settings.json
+
+CLAUDE_EVENTS = [
+    # (event, matcher, async)
+    ("SessionStart", None, False),
+    ("UserPromptSubmit", None, False),
+    ("PostToolUse", None, True),
+    ("PostToolUseFailure", None, True),
+    ("PermissionRequest", None, True),
+    ("Notification", "permission_prompt|elicitation_dialog|elicitation_url_dialog|idle_prompt", True),
+    ("Elicitation", None, True),
+    ("ElicitationResult", None, True),
+    ("Stop", None, False),
+    ("StopFailure", None, False),
+    ("SessionEnd", None, False),
+]
+HOOK_TAG = " hook claude-code "
+
+
+def claude_hook_entries(cmd: str) -> dict:
+    hooks = {}
+    for event, matcher, is_async in CLAUDE_EVENTS:
+        h = {"type": "command", "command": "%s hook claude-code %s" % (cmd, event),
+             "timeout": ASYNC_TIMEOUT if is_async else SETTINGS_TIMEOUT[event]}
+        if is_async:
+            h["async"] = True
+        group = {"hooks": [h]}
+        if matcher:
+            group["matcher"] = matcher
+        hooks[event] = [group]
+    return hooks
+
+
+def merge_claude_settings(settings: dict, cmd: str) -> dict:
+    """Return a copy of settings with agenthub's hooks replaced/added and everything else kept."""
+    out = json.loads(json.dumps(settings))
+    hooks = out.get("hooks")
+    if not isinstance(hooks, dict):
+        hooks = {}
+    # Remove earlier agenthub entries.
+    for event in list(hooks):
+        groups = []
+        for g in hooks[event] if isinstance(hooks[event], list) else []:
+            if not isinstance(g, dict):
+                groups.append(g)
+                continue
+            hs = [h for h in g.get("hooks", []) if not (isinstance(h, dict) and HOOK_TAG in h.get("command", ""))]
+            if hs:
+                groups.append(dict(g, hooks=hs))
+        if groups:
+            hooks[event] = groups
+        else:
+            del hooks[event]
+    for event, groups in claude_hook_entries(cmd).items():
+        hooks.setdefault(event, []).extend(groups)
+    out["hooks"] = hooks
+    return out
+
+
+def claude_settings_path() -> str:
+    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    return os.path.join(base, "settings.json")
+
+
+def install_claude(dry_run: bool) -> str:
+    """Merge hooks into ~/.claude/settings.json (backup first). Returns a unified diff."""
+    import difflib
+    import shutil
+    import time
+
+    path = claude_settings_path()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            old_text = f.read()
+        settings = json.loads(old_text) if old_text.strip() else {}
+    except FileNotFoundError:
+        old_text, settings = "", {}
+    if not isinstance(settings, dict):
+        raise core.CommandError("%s is not a JSON object; not touching it" % path)
+    new = merge_claude_settings(settings, publish.self_command())
+    new_text = json.dumps(new, indent=2, ensure_ascii=False) + "\n"
+    diff = "".join(difflib.unified_diff(old_text.splitlines(True), new_text.splitlines(True), path, path + " (new)"))
+    if not dry_run and new_text != old_text:
+        if old_text:
+            backup = "%s.agenthub-backup-%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
+            shutil.copy2(path, backup)
+            diff += "\n(backup: %s)\n" % backup
+        util.ensure_dir(os.path.dirname(path), 0o700)
+        mode = os.stat(path).st_mode & 0o777 if old_text else 0o600
+        util.atomic_write(path, new_text, mode)
+    return diff

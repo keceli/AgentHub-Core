@@ -392,3 +392,14 @@ status files must stay well under a second.
 
 - Do not use, read, or adapt code from MCP Agent Mail or its forks (licence restrictions).
 - Git commits: author or co-author Murat Keçeli <keceli@gmail.com>.
+
+## 15. Later options (not built)
+
+- **Waking an idle Claude Code session with `asyncRewake`.** Claude Code (checked at v2.1.337) has a
+  command-hook option `asyncRewake`: the hook runs in the background and, when it exits with code 2,
+  wakes Claude with the hook's stderr (or stdout) as input. A long-lived background hook started at
+  `Stop` could watch the inbox cache and exit 2 when a `polaris/mlp:` issue arrives, so a message
+  would reach an idle session without Murat prompting it. This would lift part of section 13
+  ("waking a stopped or idle session"). Open questions before building: one process per idle agent
+  (HPC task limits, section 6.6), trust level of text that wakes the model (section 5.5), how it ends
+  on session end, and whether it fires when the terminal is closed.

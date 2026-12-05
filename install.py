@@ -22,7 +22,7 @@ sys.path.insert(0, SRC)
 
 from agenthub import __version__, config, util  # noqa: E402
 
-MARKER = "# agenthub wrapper: installed by AgentHubCode/install"
+from agenthub.publish import WRAPPER_MARKER as MARKER  # noqa: E402
 CODE_FILES = ["agenthub.py", "install", "install.py"]
 CODE_DIRS = ["agenthub"]
 
@@ -206,6 +206,7 @@ def main() -> None:
     p.add_argument("--data-repo")
     p.add_argument("--no-prompt", action="store_true")
     p.add_argument("--no-clone", action="store_true")
+    p.add_argument("--no-hooks", action="store_true", help="do not touch harness settings")
     a = p.parse_args()
 
     wp = wrapper_path()
@@ -220,14 +221,32 @@ def main() -> None:
     print("config %s, host name %s" % (config.config_path(), host))
 
     if not a.no_clone:
-        print("cloning the data repo and listing agents:")
+        print("cloning the data repo and listing agents:", flush=True)
         r = subprocess.run([wp, "ls"], env=dict(os.environ, AGENTHUB_HOST=host))
         if r.returncode != 0:
             print("warning: could not list agents (see %s)" % os.path.join(config.state_dir(host), "agenthub.log"))
     bindir = os.path.dirname(wp)
     if bindir not in os.environ.get("PATH", "").split(os.pathsep):
         print("note: %s is not on PATH; add it to your shell profile" % bindir)
-    print("hooks: not installed yet (build step 2); doctor: not yet (build step 4)")
+    if a.no_hooks:
+        print("hooks: skipped (--no-hooks)")
+    elif shutil.which("claude") or os.path.isdir(os.path.join(os.path.expanduser("~"), ".claude")):
+        install_claude_hooks(wp, a.no_prompt)
+    print("doctor: not yet (build step 4)")
+
+
+def install_claude_hooks(wp: str, no_prompt: bool) -> None:
+    """Show the settings.json change; apply it after confirmation (or directly with --no-prompt)."""
+    def hooks_cmd(*extra):
+        return subprocess.run([wp, "hooks", "install", "claude-code"] + list(extra),
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode()
+    if not no_prompt:
+        print("Claude Code hooks: proposed change to ~/.claude/settings.json:")
+        print(hooks_cmd("--dry-run"))
+        if not ask("Apply it (a backup is made first)? (y/N)", "n").lower().startswith("y"):
+            print("hooks: not installed; run `agenthub hooks install claude-code` later")
+            return
+    print(hooks_cmd())
 
 
 if __name__ == "__main__":

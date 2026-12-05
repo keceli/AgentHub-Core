@@ -116,8 +116,28 @@ def _drop(host: str, ops: list) -> None:
 
 # ------------------------------------------------------------------ git
 
+WRAPPER_MARKER = "# agenthub wrapper: installed by AgentHubCode/install"
+
+
+def wrapper_path() -> str:
+    return os.path.join(os.path.expanduser("~"), ".local", "bin", "agenthub")
+
+
+def self_command() -> str:
+    """Shell command that runs the installed tool by absolute path: the wrapper when it is ours
+    (it survives upgrades and Python moves), else this interpreter and entry point."""
+    w = wrapper_path()
+    try:
+        with open(w, "r", encoding="utf-8", errors="replace") as f:
+            if WRAPPER_MARKER in f.read(4096):
+                return shlex.quote(w)
+    except OSError:
+        pass
+    return "%s -I %s" % (shlex.quote(sys.executable), shlex.quote(ENTRY))
+
+
 def _helper() -> str:
-    return "!%s -I %s git-credential" % (shlex.quote(sys.executable), shlex.quote(ENTRY))
+    return "!%s git-credential" % self_command()
 
 
 def git(host: str, *args, check=True, timeout=GIT_TIMEOUT, cwd=None):

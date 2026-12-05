@@ -15,8 +15,9 @@ MODEL_HELP = """model commands:
   done "one line"       the task is finished
 human commands:
   ls [--all]            what runs where
+  hooks install claude-code [--dry-run]
 internal:
-  publish, session-start, session-end, git-credential
+  hook, publish, session-start, session-end, git-credential
 """
 
 
@@ -132,6 +133,21 @@ def cmd_git_credential(a):
     return 0
 
 
+def cmd_hook(a):
+    from . import hooks
+    return hooks.run(a.harness, a.event)
+
+
+def cmd_hooks_install(a):
+    from . import hooks
+    if a.harness != "claude-code":
+        raise core.CommandError("only claude-code hooks exist so far")
+    diff = hooks.install_claude(dry_run=a.dry_run)
+    print(diff or "(no change)")
+    if a.dry_run:
+        print("(dry run: nothing written)")
+
+
 def cmd_version(a):
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     info = util.read_json(os.path.join(here, "INSTALLED.json"), {}) or {}
@@ -175,6 +191,15 @@ def build_parser():
     s = sub.add_parser("git-credential", help="(internal) git credential helper")
     s.add_argument("action")
     s.set_defaults(fn=cmd_git_credential)
+    s = sub.add_parser("hook", help="(internal) harness hook; event JSON on stdin")
+    s.add_argument("harness")
+    s.add_argument("event")
+    s.set_defaults(fn=cmd_hook)
+    s = sub.add_parser("hooks", help="install harness hooks")
+    s.add_argument("action", choices=["install"])
+    s.add_argument("harness", choices=["claude-code"])
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(fn=cmd_hooks_install)
     s = sub.add_parser("version")
     s.set_defaults(fn=cmd_version)
     return p

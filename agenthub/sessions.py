@@ -55,7 +55,7 @@ def project_name(cwd: str) -> str:
     try:
         top = subprocess.run(
             ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1,
         ).stdout.decode().strip()
         if top:
             name = os.path.basename(top)
@@ -81,7 +81,7 @@ def _holder_alive(claim: dict, host: str) -> bool:
 def claim_name(host: str, base: str, session_id: str, pid: int) -> str:
     """Return the project part of the claimed name (base, base-2, base-3, ...)."""
     lock = Lock(os.path.join(sessions_dir(host), "claims.lock"), remote_stale=60, fresh_grace=10)
-    if not lock.acquire(timeout=10):
+    if not lock.acquire(timeout=1):
         raise IdentityError("could not take the name-claim lock")
     try:
         # A resume / clear / compaction of a known session keeps its name if still free or ours.
@@ -98,7 +98,10 @@ def claim_name(host: str, base: str, session_id: str, pid: int) -> str:
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             except FileExistsError:
                 cur = util.read_json(path, {}) or {}
-                if cur.get("session_id") == session_id or not _holder_alive(cur, host):
+                same_process = cur.get("pid") == pid and cur.get("node") == util.node()
+                # Ours already; the same harness process with a new session id (/clear, /resume,
+                # compaction); or the holder is dead: take it.
+                if cur.get("session_id") == session_id or same_process or not _holder_alive(cur, host):
                     util.write_json(path, claim)  # ours already, or the holder is dead: take it
                     return proj
                 continue
@@ -114,7 +117,7 @@ def release_claim(host: str, agent: str, session_id: str) -> None:
     proj = agent.split("/", 1)[1]
     path = _claim_path(host, proj)
     lock = Lock(os.path.join(sessions_dir(host), "claims.lock"), remote_stale=60, fresh_grace=10)
-    if not lock.acquire(timeout=5):
+    if not lock.acquire(timeout=1):
         return
     try:
         cur = util.read_json(path, {}) or {}
