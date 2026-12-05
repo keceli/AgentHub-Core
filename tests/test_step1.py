@@ -313,7 +313,7 @@ class PublishTest(Env):
         self.assertEqual(publish.publish(self.cfg, "alpha"), "ok")
         st = self.remote_file("agents/alpha/mlp/status.md")
         fields = statusfile.validate(statusfile.parse(st), agent)
-        self.assertEqual(fields["state"], "active")
+        self.assertEqual(fields["state"], "idle")  # a new session waits for its first prompt
         self.assertEqual(fields["ssh_alias"], "alpha-ssh")
         self.assertIn("alpha/mlp", self.remote_file("REGISTRY.md"))
         os.environ["AGENTHUB_AGENT"] = agent

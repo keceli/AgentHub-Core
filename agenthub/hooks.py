@@ -14,7 +14,7 @@ import subprocess
 import sys
 import traceback
 
-from . import config, core, publish, sessions, util
+from . import config, core, publish, sessions, util, watcher
 
 MAX_INPUT = 1 << 20
 
@@ -110,6 +110,20 @@ def _env_file_export(agent: str) -> None:
             f.write("export AGENTHUB_AGENT=%s\n" % agent)  # agent names match [a-z0-9._/-]: no quoting needed
 
 
+def _transcript(d: dict) -> str:
+    t = d.get("transcript_path", "")
+    return t if isinstance(t, str) and t.endswith(".jsonl") and os.path.isabs(t) else ""
+
+
+def _set_waiting(cfg: dict, host: str, sid: str, rec: dict) -> None:
+    """Waiting on the human. Remember the harness's child processes, so the watcher can tell
+    when an approved command starts (Claude Code sends no event for the approval)."""
+    if rec.get("state") != "waiting":
+        kids = sorted(watcher.children(rec.get("pid", -1)))
+        core.set_state(cfg, sid, "waiting", keep_done=True, extra={"children_at_wait": kids})
+    watcher.ensure(host, sid)
+
+
 def claude_code(event: str, d: dict) -> str:
     """Handle one Claude Code hook event. Returns text for stdout (added to context where supported)."""
     cfg = config.load()
@@ -125,7 +139,7 @@ def claude_code(event: str, d: dict) -> str:
             publish.log(host, "SessionStart %s not registered: %s" % (sid, why))
             return ""
         agent = core.session_start(cfg, "claude-code", sid, harness_pid(), d.get("cwd") or os.getcwd(),
-                                   d.get("source", "startup"))
+                                   d.get("source", "startup"), transcript=_transcript(d))
         _env_file_export(agent)
         publish.log(host, "SessionStart %s source=%s pid=%s entrypoint=%s -> %s" % (
             sid, d.get("source"), harness_pid(), os.environ.get("CLAUDE_CODE_ENTRYPOINT", ""), agent))
@@ -139,13 +153,19 @@ def claude_code(event: str, d: dict) -> str:
     if rec is None:
         if event == "UserPromptSubmit" and not in_subagent and is_registrable_claude(d)[0]:
             # Hooks installed mid-session: register now.
-            agent = core.session_start(cfg, "claude-code", sid, harness_pid(), d.get("cwd") or os.getcwd(), "late")
+            agent = core.session_start(cfg, "claude-code", sid, harness_pid(), d.get("cwd") or os.getcwd(), "late",
+                                       transcript=_transcript(d))
+            watcher.ensure(host, sid)
             return _context_message(cfg, agent)
         return ""
+    if not rec.get("transcript") and _transcript(d) and not in_subagent:
+        rec["transcript"] = _transcript(d)
+        sessions.save_record(host, rec)
 
     if event == "UserPromptSubmit":
         if not in_subagent:
             core.set_state(cfg, sid, "active")
+            watcher.ensure(host, sid)
         return ""  # step 3: deliver inbox items from the cache here
     if event in ("PostToolUse", "PostToolUseFailure"):
         core.heartbeat(cfg, sid)
@@ -155,7 +175,7 @@ def claude_code(event: str, d: dict) -> str:
             core.set_state(cfg, sid, "active", only_from=("waiting",))
         return ""
     if event in ("PermissionRequest", "Elicitation"):
-        core.set_state(cfg, sid, "waiting", keep_done=True)
+        _set_waiting(cfg, host, sid, rec)
         return ""
     if event == "ElicitationResult":
         core.set_state(cfg, sid, "active", only_from=("waiting",))
@@ -163,7 +183,7 @@ def claude_code(event: str, d: dict) -> str:
     if event == "Notification":
         nt = d.get("notification_type", "")
         if nt in WAITING_NOTIFICATIONS:
-            core.set_state(cfg, sid, "waiting", keep_done=True)
+            _set_waiting(cfg, host, sid, rec)
         elif nt in IDLE_NOTIFICATIONS:
             core.set_state(cfg, sid, "idle", keep_done=True)
         return ""

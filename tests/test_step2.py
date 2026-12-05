@@ -52,7 +52,7 @@ class HookTest(Env):
         with open(self.env_file) as f:
             self.assertEqual(f.read(), "export AGENTHUB_AGENT=alpha/mlp\n")
         self.assertEqual(sessions.load_record("alpha", uid(1))["pid"], self.harness.pid)
-        self.assertEqual(self.published_state(), "active")
+        self.assertEqual(self.published_state(), "idle")
         self.hook("UserPromptSubmit", prompt="hi")
         self.hook("PostToolUse", tool_name="Bash", tool_input={}, tool_response={})
         self.hook("Stop", stop_hook_active=False)
@@ -120,7 +120,7 @@ class HookTest(Env):
         out = self.hook("SessionStart", sid=uid(2), source="clear")
         self.assertIn("alpha/mlp\n", out.replace(" (see", "\n"))
         self.assertNotIn("mlp-2", out)
-        self.assertEqual(self.published_state(), "active")
+        self.assertEqual(self.published_state(), "idle")
         self.assertNotIn("stopped", self.remote_file("agents/alpha/mlp/log.md"))
         # Compaction keeps the same id.
         self.hook("SessionStart", sid=uid(2), source="compact")
@@ -133,7 +133,7 @@ class HookTest(Env):
         self.harness = subprocess.Popen(["sleep", "300"])
         out = self.hook("SessionStart", sid=uid(2), source="resume")
         self.assertIn("registered as agent alpha/mlp ", out)
-        self.assertEqual(self.published_state(), "active")
+        self.assertEqual(self.published_state(), "idle")
 
     def test_second_session_same_project_gets_suffix(self):
         self.hook("SessionStart", source="startup")

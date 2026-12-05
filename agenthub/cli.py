@@ -17,7 +17,7 @@ human commands:
   ls [--all]            what runs where
   hooks install claude-code [--dry-run]
 internal:
-  hook, publish, session-start, session-end, git-credential
+  hook, watch, publish, session-start, session-end, git-credential
 """
 
 
@@ -81,6 +81,7 @@ def cmd_ls(a):
         note = "(a publish is in progress; showing the last copy)"
     # A hook that ran while we held the lock did not start a publisher (it saw the lock held);
     # start one now so its operations are not left waiting for the next event.
+    core.sweep_dead(cfg, host)
     if publish.pending(host):
         publish.spawn_publisher(host)
     agents, ignored = render.load_agents(publish.clone_dir(host))
@@ -135,6 +136,11 @@ def cmd_git_credential(a):
     except Exception:
         pass
     return 0
+
+
+def cmd_watch(a):
+    from . import watcher
+    return watcher.run(a.session_id)
 
 
 def cmd_hook(a):
@@ -199,6 +205,9 @@ def build_parser():
     s.add_argument("harness")
     s.add_argument("event")
     s.set_defaults(fn=cmd_hook)
+    s = sub.add_parser("watch", help="(internal) turn watcher for one session")
+    s.add_argument("session_id")
+    s.set_defaults(fn=cmd_watch)
     s = sub.add_parser("hooks", help="install harness hooks")
     s.add_argument("action", choices=["install"])
     s.add_argument("harness", choices=["claude-code"])

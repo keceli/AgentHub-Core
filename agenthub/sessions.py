@@ -140,6 +140,35 @@ def load_record(host: str, sid: str) -> dict | None:
         return None
 
 
+def all_records(host: str) -> list:
+    d = os.path.join(sessions_dir(host), "by-id")
+    out = []
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return out
+    for n in names:
+        if n.endswith(".json"):
+            rec = util.read_json(os.path.join(d, n))
+            if rec and rec.get("session_id") and rec.get("agent"):
+                out.append(rec)
+    return out
+
+
+def prune_if_old(host: str, rec: dict, days: int = 30) -> None:
+    """Forget ended sessions after a while (resume by id still works: it just re-registers)."""
+    try:
+        p = _record_path(host, rec["session_id"])
+        if time.time() - (util.mtime(p) or time.time()) > days * 86400:
+            os.unlink(p)
+            try:
+                os.unlink(beat_path(host, rec["session_id"]))
+            except OSError:
+                pass
+    except (OSError, IdentityError, KeyError):
+        pass
+
+
 def live_records(host: str) -> list:
     d = os.path.join(sessions_dir(host), "by-id")
     out = []

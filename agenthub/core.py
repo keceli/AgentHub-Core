@@ -39,23 +39,38 @@ def _publish_now(host: str) -> None:
 
 # ---------------------------------------------------------------- sessions
 
+def initial_state(source: str, previous: str | None) -> str:
+    """State at session start. A new, cleared, resumed or forked session waits for a prompt: idle.
+    Compaction can happen mid-turn, so it keeps the state it had. Late registration happens on
+    a prompt: active."""
+    if source == "compact":
+        return previous if previous in ("active", "idle", "waiting", "done") else "active"
+    if source == "late":
+        return "active"
+    return "idle"
+
+
 def session_start(cfg: dict, harness: str, session_id: str, pid: int, cwd: str, source: str = "startup",
-                  tmux: str | None = None, job: str | None = None) -> str:
+                  tmux: str | None = None, job: str | None = None, transcript: str = "") -> str:
     if harness not in statusfile.HARNESSES:
         raise sessions.IdentityError("unknown harness %r" % harness)
     if not statusfile.SESSION_ID[harness].match(session_id or ""):
         raise sessions.IdentityError("session id %r does not look like a %s id" % (session_id, harness))
     host = config.host_name(cfg)
+    sweep_dead(cfg, host)
     base = sessions.project_name(cwd)
     proj = sessions.claim_name(host, base, session_id, pid)
     agent = "%s/%s" % (host, proj)
     tmux = detect_tmux() if tmux is None else tmux
     job = detect_job() if job is None else job
     now = util.now_ts()
+    prev = sessions.load_record(host, session_id) or {}
+    state = initial_state(source, prev.get("state"))
     rec = {
         "agent": agent, "harness": harness, "session_id": session_id, "pid": pid, "node": util.node(),
         "cwd": os.path.realpath(cwd), "started": util.iso(now), "tmux": tmux, "job": job,
-        "state": "active", "ended": False, "source": source,
+        "state": state, "since": now, "ended": False, "source": source,
+        "transcript": transcript or prev.get("transcript", ""),
     }
     sessions.save_record(host, rec)
     util.touch(sessions.beat_path(host, session_id))
@@ -67,9 +82,11 @@ def session_start(cfg: dict, harness: str, session_id: str, pid: int, cwd: str, 
         "session_id": session_id,
         "tmux": tmux or None,
         "job": job or None,
-        "state": "active",
+        "state": state,
         "started": rec["started"],
     }
+    if source == "startup":
+        fields["summary"] = None  # a fresh session does not inherit the last one's summary
     publish.enqueue(host, {"agent": agent, "kind": "set", "fields": fields, "ts": now})
     publish.enqueue(host, {"agent": agent, "kind": "log", "ts": now,
                            "line": _log_line(now, "session start (%s, %s)" % (harness, source))})
@@ -101,7 +118,7 @@ def session_end(cfg: dict, session_id: str, handover: bool = False) -> str | Non
 
 
 def set_state(cfg: dict, session_id: str, state: str, keep_done: bool = False,
-              only_from: tuple = ()) -> str | None:
+              only_from: tuple = (), extra: dict | None = None) -> str | None:
     """Change a live session's state (used by hooks).
 
     keep_done: leave ``done`` alone (turn end after `agenthub done`).
@@ -114,10 +131,45 @@ def set_state(cfg: dict, session_id: str, state: str, keep_done: bool = False,
     if cur == state or (keep_done and cur == "done") or (only_from and cur not in only_from):
         return rec["agent"]
     rec["state"] = state
+    rec["since"] = util.now_ts()
+    rec.update(extra or {})
     sessions.save_record(host, rec)
     publish.enqueue(host, {"agent": rec["agent"], "kind": "set", "fields": {"state": state}})
     _publish_now(host)
     return rec["agent"]
+
+
+def sweep_dead(cfg: dict, host: str) -> list:
+    """Mark sessions on this node whose harness process died without SessionEnd (a crash, kill -9)
+    as stopped. The row is only changed if no live session has taken the name over since."""
+    swept = []
+    me = util.node()
+    live_agents = set()
+    dead = []
+    for rec in sessions.all_records(host):
+        if rec.get("ended"):
+            sessions.prune_if_old(host, rec)
+            continue
+        if rec.get("node") == me and not util.pid_alive(rec.get("pid", -1)):
+            dead.append(rec)
+        else:
+            live_agents.add(rec.get("agent"))
+    now = util.now_ts()
+    for rec in dead:
+        agent = rec["agent"]
+        state = "done" if rec.get("state") == "done" else "stopped"
+        rec.update({"ended": True, "state": state, "since": now})
+        sessions.save_record(host, rec)
+        sessions.release_claim(host, agent, rec["session_id"])
+        if agent in live_agents:
+            continue
+        publish.enqueue(host, {"agent": agent, "kind": "set", "fields": {"state": state}, "ts": now})
+        publish.enqueue(host, {"agent": agent, "kind": "log", "ts": now,
+                               "line": _log_line(now, "session ended without notice (process gone)")})
+        swept.append(agent)
+    if swept:
+        _publish_now(host)
+    return swept
 
 
 def heartbeat(cfg: dict, session_id: str) -> None:
