@@ -176,6 +176,8 @@ def _item(issue: dict, node: dict, cid: int, cfg: dict, opts_excerpts: bool) -> 
     author = (node.get("author") or {}).get("login", "")
     bot, human = cfg.get("bot_user", "keceli-agents"), cfg.get("human", "keceli")
     text = guard.one_line(_strip_sender(node.get("body", "")), EXCERPT) if opts_excerpts else ""
+    if text and text[:60] in issue.get("title", ""):
+        text = ""  # the title already says it (tell puts the message in the title)
     return {"number": issue["number"], "cid": cid, "title": guard.one_line(issue.get("title", ""), 120),
             "sender": sender_of(author, node.get("body", ""), bot),
             "trust": trust_of(author, node.get("lastEditedAt"), human), "excerpt": text,
