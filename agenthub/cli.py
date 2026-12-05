@@ -79,6 +79,10 @@ def cmd_ls(a):
             lock.release()
     else:
         note = "(a publish is in progress; showing the last copy)"
+    # A hook that ran while we held the lock did not start a publisher (it saw the lock held);
+    # start one now so its operations are not left waiting for the next event.
+    if publish.pending(host):
+        publish.spawn_publisher(host)
     agents, ignored = render.load_agents(publish.clone_dir(host))
     groups, hidden = render.grouped(agents, time.time())
     shown = [k for k, _ in render.GROUPS] if a.all else ["needs", "working", "idle"]

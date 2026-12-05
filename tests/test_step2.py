@@ -11,7 +11,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_step1 import ENTRY, Env, uid  # noqa: E402
 
-from agenthub import config, hooks, publish, sessions, statusfile, util  # noqa: E402
+from agenthub import config, core, hooks, publish, sessions, statusfile, util  # noqa: E402
 
 
 class HookTest(Env):
@@ -205,6 +205,21 @@ class SettingsMergeTest(unittest.TestCase):
         for ev in ("SessionStart", "UserPromptSubmit", "Stop", "StopFailure"):
             self.assertEqual(ours(ev)["timeout"], 3)
         self.assertEqual(ours("SessionEnd")["timeout"], 10)
+
+
+class LsDrainTest(Env):
+    def test_ls_starts_a_publisher_for_ops_queued_while_it_held_the_lock(self):
+        agent = core.session_start(self.cfg, "claude-code", uid(1), self.live_pid(), self.proj, tmux="", job="")
+        self.assertTrue(publish.pending("alpha"))  # queued; no publisher (spawning is off in tests)
+        env = dict(os.environ)
+        env.pop("AGENTHUB_NO_SPAWN")
+        subprocess.run([sys.executable, "-I", ENTRY, "ls"], env=env, check=True, stdout=subprocess.DEVNULL)
+        for _ in range(100):
+            if not publish.pending("alpha") and self.remote_file("agents/%s/status.md" % agent):
+                break
+            time.sleep(0.1)
+        self.assertEqual(publish.pending("alpha"), [])
+        self.assertIsNotNone(self.remote_file("agents/%s/status.md" % agent))
 
 
 class WatchdogTest(Env):
