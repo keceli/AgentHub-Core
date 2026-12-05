@@ -76,9 +76,41 @@ def _ancestor(names: tuple) -> tuple:
     return os.getppid(), ""
 
 
-def codex_tui_pid(cwd: str) -> int:
-    """The terminal `codex` process of a session served by Codex's shared app-server, found by its
-    working directory. 0 unless exactly one matches. Verified on macOS with codex 0.162 / server 0.174."""
+def _proc_info(pid: int) -> tuple:
+    """(ppid, comm, tty, args) of a process; tty is '' when none."""
+    try:
+        out = subprocess.run(["ps", "-o", "ppid=,tty=,comm=", "-p", str(pid)], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=0.3).stdout.decode().split(None, 2)
+        args = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=0.3).stdout.decode().strip()
+    except (OSError, subprocess.SubprocessError):
+        return 0, "", "", ""
+    if len(out) < 3 or not out[0].isdigit():
+        return 0, "", "", ""
+    tty = "" if out[1] in ("?", "??") else out[1]
+    return int(out[0]), os.path.basename(out[2].strip()), tty, args
+
+
+def codex_terminal_ancestor(chain: list = None) -> int:
+    """The nearest ancestor that is a terminal codex (not a server or helper), or 0. ``chain``
+    collects 'pid:comm:tty' entries for the log."""
+    pid = os.getppid()
+    for _ in range(8):
+        ppid, comm, tty, args = _proc_info(pid)
+        if chain is not None:
+            chain.append("%d:%s:%s" % (pid, comm, tty or "-"))
+        if comm == "codex" and tty and _codex_tui_args(args):
+            return pid
+        if ppid <= 1:
+            break
+        pid = ppid
+    return 0
+
+
+def codex_tui_pid(cwd: str, exclude: set = frozenset()) -> int:
+    """The terminal `codex` process whose working directory is ``cwd``, leaving out ``exclude``
+    (processes other live sessions hold). 0 unless exactly one matches. Verified on macOS (lsof)
+    and Linux (/proc)."""
     want = os.path.realpath(cwd) if cwd else ""
     if not want:
         return 0
@@ -115,7 +147,14 @@ def codex_tui_pid(cwd: str) -> int:
                         found.append(pid)
     except (OSError, subprocess.SubprocessError, ValueError):
         return 0
+    found = [p for p in found if p not in exclude]
     return found[0] if len(found) == 1 else 0
+
+
+def held_pids(host: str, but: str = "") -> set:
+    """Pids recorded by live sessions on this node, other than session ``but``."""
+    return {r.get("pid") for r in sessions.live_records(host)
+            if r.get("session_id") != but and r.get("node") == util.node() and isinstance(r.get("pid"), int)}
 
 
 def _codex_tui_args(args: str) -> bool:
@@ -221,11 +260,19 @@ def _start_pid(harness: str, d: dict) -> int:
     process instead, or 0 (unknown) if it cannot be identified."""
     if harness != "codex":
         return harness_pid(harness)
-    tui = codex_tui_pid(d.get("cwd") or "")
-    if tui:
-        return tui
-    pid, args = _ancestor(HARNESS_COMMS["codex"])
-    return 0 if "app-server" in args.split()[1:3] or not util.pid_alive(pid) else pid
+    chain = []
+    pid = codex_terminal_ancestor(chain)
+    how = "ancestor"
+    if not pid:
+        host = config.host_name(config.load())
+        pid = codex_tui_pid(d.get("cwd") or "", held_pids(host, d.get("session_id", "")))
+        how = "cwd" if pid else "unknown"
+    try:
+        publish.log(config.host_name(config.load()), "codex %s: terminal process %s (%s); chain %s" % (
+            str(d.get("session_id", ""))[:8], pid or "-", how, " ".join(chain)))
+    except config.ConfigError:
+        pass
+    return pid
 
 
 def registrable(harness: str, d: dict) -> tuple:

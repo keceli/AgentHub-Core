@@ -216,12 +216,13 @@ class CodexServerModeTest(Env):
     def setUp(self):
         super().setUp()
         self.tui = self.live_pid()
-        self.saved_fns = (hooks._ancestor, hooks.codex_tui_pid)
+        self.saved_fns = (hooks._ancestor, hooks.codex_tui_pid, hooks.codex_terminal_ancestor)
         hooks._ancestor = lambda names: (4242, "codex app-server --listen unix://")
-        hooks.codex_tui_pid = lambda cwd: self.tui
+        hooks.codex_terminal_ancestor = lambda chain=None: 0  # hooks run under the server
+        hooks.codex_tui_pid = lambda cwd, exclude=frozenset(): self.tui
 
     def tearDown(self):
-        hooks._ancestor, hooks.codex_tui_pid = self.saved_fns
+        hooks._ancestor, hooks.codex_tui_pid, hooks.codex_terminal_ancestor = self.saved_fns
         super().tearDown()
 
     def ev(self, event, **f):
@@ -247,7 +248,7 @@ class CodexServerModeTest(Env):
 
     def test_unknown_terminal_process_is_never_swept_and_revives_on_activity(self):
         from agenthub import core
-        hooks.codex_tui_pid = lambda cwd: 0
+        hooks.codex_tui_pid = lambda cwd, exclude=frozenset(): 0
         self.ev("SessionStart", source="startup")
         self.assertEqual(self.rec()["pid"], 0)
         self.assertEqual(core.sweep_dead(self.cfg, "alpha"), [], "pid unknown: not dead")
@@ -260,15 +261,34 @@ class CodexServerModeTest(Env):
         self.assertIsInstance(out, str)
 
     def test_watcher_finds_the_terminal_process_later(self):
-        hooks.codex_tui_pid = lambda cwd: 0
+        hooks.codex_tui_pid = lambda cwd, exclude=frozenset(): 0
         self.ev("SessionStart", source="startup")
         self.assertEqual(watcher.step(self.cfg, "alpha", uid(1)), "")
-        hooks.codex_tui_pid = lambda cwd: self.tui
+        hooks.codex_tui_pid = lambda cwd, exclude=frozenset(): self.tui
         watcher.step(self.cfg, "alpha", uid(1))
         self.assertEqual(self.rec()["pid"], self.tui)
 
+    def test_terminal_found_through_the_hook_ancestors_wins(self):
+        hooks.codex_terminal_ancestor = lambda chain=None: self.tui
+        hooks.codex_tui_pid = lambda cwd, exclude=frozenset(): 999999  # would be wrong
+        self.ev("SessionStart", source="startup")
+        self.assertEqual(self.rec()["pid"], self.tui)
+
+    def test_terminal_held_by_another_session_is_not_taken(self):
+        from agenthub import core
+        core.session_start(self.cfg, "codex", uid(5), self.tui, self.proj)  # older window, same folder
+        seen = {}
+
+        def lookup(cwd, exclude=frozenset()):
+            seen["exclude"] = set(exclude)
+            return 0
+        hooks.codex_tui_pid = lookup
+        self.ev("SessionStart", source="startup")
+        self.assertIn(self.tui, seen["exclude"])
+        self.assertEqual(self.rec()["pid"], 0)
+
     def test_name_claim_with_unknown_pid_held_while_the_session_beats(self):
-        hooks.codex_tui_pid = lambda cwd: 0
+        hooks.codex_tui_pid = lambda cwd, exclude=frozenset(): 0
         self.ev("SessionStart", source="startup")
         from agenthub import core
         other = core.session_start(self.cfg, "claude-code", uid(2), self.live_pid(), self.proj)

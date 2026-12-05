@@ -189,7 +189,7 @@ def step(cfg: dict, host: str, sid: str) -> str:
     if rec.get("harness") == "codex" and not (isinstance(pid, int) and pid > 0) and rec.get("node") == util.node():
         # Behind Codex's shared server: keep looking for the terminal codex process.
         from . import hooks
-        found = hooks.codex_tui_pid(rec.get("cwd", ""))
+        found = hooks.codex_tui_pid(rec.get("cwd", ""), hooks.held_pids(host, sid))
         if found:
             rec["pid"] = pid = found
             sessions.save_record(host, rec)
