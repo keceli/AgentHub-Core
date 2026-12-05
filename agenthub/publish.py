@@ -141,17 +141,22 @@ def wrapper_path() -> str:
     return os.path.join(os.path.expanduser("~"), ".local", "bin", "agenthub")
 
 
-def self_command() -> str:
-    """Shell command that runs the installed tool by absolute path: the wrapper when it is ours
+def self_argv() -> list:
+    """Command (argv) that runs the installed tool by absolute path: the wrapper when it is ours
     (it survives upgrades and Python moves), else this interpreter and entry point."""
     w = wrapper_path()
     try:
         with open(w, "r", encoding="utf-8", errors="replace") as f:
             if WRAPPER_MARKER in f.read(4096):
-                return shlex.quote(w)
+                return [w]
     except OSError:
         pass
-    return "%s -I %s" % (shlex.quote(sys.executable), shlex.quote(ENTRY))
+    return [sys.executable, "-I", ENTRY]
+
+
+def self_command() -> str:
+    """self_argv() as a shell command."""
+    return " ".join(shlex.quote(a) for a in self_argv())
 
 
 def _helper() -> str:

@@ -25,7 +25,7 @@ human commands:
   setup-remote <alias>  set up another machine over ssh      (refuses inside an agent session)
   upgrade [--remote A]  update the installed copy            (refuses inside an agent session)
   rotate                replace the token everywhere          (refuses inside an agent session)
-  hooks install claude-code|codex [--dry-run]
+  hooks install claude-code|codex|opencode [--dry-run]
 internal:
   hook, watch, publish, session-start, session-end, git-credential
 """
@@ -249,7 +249,11 @@ def cmd_hook(a):
 
 def cmd_hooks_install(a):
     from . import hooks
-    diff = hooks.install_claude(dry_run=a.dry_run) if a.harness == "claude-code" else hooks.install_codex(dry_run=a.dry_run)
+    if a.harness == "opencode":
+        from . import opencode
+        diff = opencode.install(dry_run=a.dry_run)
+    else:
+        diff = hooks.install_claude(dry_run=a.dry_run) if a.harness == "claude-code" else hooks.install_codex(dry_run=a.dry_run)
     print(diff or "(no change)")
     if a.dry_run:
         print("(dry run: nothing written)")
@@ -354,7 +358,7 @@ def build_parser():
     s.set_defaults(fn=cmd_watch)
     s = sub.add_parser("hooks", help="install harness hooks")
     s.add_argument("action", choices=["install"])
-    s.add_argument("harness", choices=["claude-code", "codex"])
+    s.add_argument("harness", choices=["claude-code", "codex", "opencode"])
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(fn=cmd_hooks_install)
     s = sub.add_parser("version")

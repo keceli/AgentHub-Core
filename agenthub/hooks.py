@@ -48,7 +48,8 @@ def _read_input() -> dict:
         return {}
 
 
-HARNESS_COMMS = {"claude-code": ("claude", "node", "claude-code"), "codex": ("codex",)}
+HARNESS_COMMS = {"claude-code": ("claude", "node", "claude-code"), "codex": ("codex",), "opencode": ("opencode",)}
+SERVER_HARNESSES = watcher.SERVER_HARNESSES
 
 
 def _ancestor(names: tuple) -> tuple:
@@ -107,13 +108,18 @@ def codex_terminal_ancestor(chain: list = None) -> int:
     return 0
 
 
-def codex_tui_pid(cwd: str, exclude: set = frozenset()) -> int:
-    """The terminal `codex` process whose working directory is ``cwd``, leaving out ``exclude``
-    (processes other live sessions hold). 0 unless exactly one matches. Verified on macOS (lsof)
-    and Linux (/proc)."""
+def _terminal_procs(comm: str, cwd: str) -> list:
+    """[(pid, args)] of processes named ``comm`` that have a terminal and work in ``cwd`` (their working
+    directory, or a directory named on their command line). Verified on macOS (lsof) and Linux (/proc)."""
     want = os.path.realpath(cwd) if cwd else ""
     if not want:
-        return 0
+        return []
+
+    def in_dir(pcwd: str, args: str) -> bool:
+        if os.path.realpath(pcwd) == want:
+            return True
+        return any(not w.startswith("-") and os.path.realpath(os.path.join(pcwd, os.path.expanduser(w))) == want
+                   for w in args.split()[1:])
     found = []
     try:
         if os.path.isdir("/proc/self/fd"):
@@ -122,7 +128,7 @@ def codex_tui_pid(cwd: str, exclude: set = frozenset()) -> int:
                     continue
                 try:
                     with open("/proc/%s/comm" % p) as f:
-                        if f.read().strip() != "codex":
+                        if f.read().strip() != comm:
                             continue
                     with open("/proc/%s/cmdline" % p, "rb") as f:
                         args = f.read().replace(b"\0", b" ").decode("utf-8", "replace")
@@ -130,25 +136,87 @@ def codex_tui_pid(cwd: str, exclude: set = frozenset()) -> int:
                     pcwd = os.readlink("/proc/%s/cwd" % p)
                 except OSError:
                     continue
-                if tty.startswith(("/dev/pts/", "/dev/tty")) and pcwd == want and _codex_tui_args(args):
-                    found.append(int(p))
+                if tty.startswith(("/dev/pts/", "/dev/tty")) and in_dir(pcwd, args):
+                    found.append((int(p), args))
         else:
-            out = subprocess.run(["lsof", "-a", "-d", "cwd", "-c", "codex", "-Fpn"], stdout=subprocess.PIPE,
+            out = subprocess.run(["lsof", "-a", "-d", "cwd", "-c", comm, "-Fpn"], stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL, timeout=0.6).stdout.decode("utf-8", "replace")
             pid = 0
             for line in out.splitlines():
                 if line.startswith("p"):
                     pid = int(line[1:]) if line[1:].isdigit() else 0
-                elif line.startswith("n") and pid and os.path.realpath(line[1:]) == want:
+                elif line.startswith("n") and pid:
                     info = subprocess.run(["ps", "-o", "tty=,comm=,args=", "-p", str(pid)], stdout=subprocess.PIPE,
                                           stderr=subprocess.DEVNULL, timeout=0.3).stdout.decode().split(None, 2)
-                    if len(info) == 3 and info[0] not in ("??", "?") and os.path.basename(info[1]) == "codex" \
-                            and _codex_tui_args(info[2]):
-                        found.append(pid)
+                    if len(info) == 3 and info[0] not in ("??", "?") and os.path.basename(info[1]) == comm \
+                            and in_dir(line[1:], info[2]):
+                        found.append((pid, info[2]))
     except (OSError, subprocess.SubprocessError, ValueError):
-        return 0
-    found = [p for p in found if p not in exclude]
+        return []
+    return found
+
+
+def codex_tui_pid(cwd: str, exclude: set = frozenset()) -> int:
+    """The terminal `codex` process working in ``cwd``, leaving out ``exclude`` (processes other live
+    sessions hold). 0 unless exactly one matches."""
+    found = [p for p, args in _terminal_procs("codex", cwd) if _codex_tui_args(args) and p not in exclude]
     return found[0] if len(found) == 1 else 0
+
+
+# `opencode <subcommand>` forms that are not the interactive window (opencode 2.0 --help).
+OPENCODE_NOT_TUI = ("serve", "run", "acp", "api", "debug", "service", "session", "plugin", "mcp", "auth",
+                    "models", "stats", "upgrade", "update", "uninstall", "help")
+
+
+def _opencode_tui_args(args: str) -> bool:
+    words = args.split()
+    return not (len(words) > 1 and words[1] in OPENCODE_NOT_TUI)
+
+
+def pick_opencode_tui(procs: list, held: set, sid: str) -> int:
+    """Choose the window of session ``sid`` among terminal opencode processes [(pid, args)]: the one
+    started with that session (`--session <id>`), else the only window, else the only one no other live
+    session holds; 0 if unsure. One window can hold several sessions (tabs), so a held window still
+    counts when it is the only one."""
+    tuis = [(p, a) for p, a in procs if _opencode_tui_args(a)]
+    for p, a in tuis:
+        if sid and sid in a.split():
+            return p
+    if len(tuis) == 1:
+        return tuis[0][0]
+    free = [p for p, _ in tuis if p not in held]
+    return free[0] if len(free) == 1 else 0
+
+
+def opencode_tui_pid(cwd: str, held: set = frozenset(), sid: str = "") -> int:
+    return pick_opencode_tui(_terminal_procs("opencode", cwd), held, sid)
+
+
+def terminal_pid(harness: str, cwd: str, host: str, sid: str) -> int:
+    """The terminal client of a server-mode harness session (0 if unsure)."""
+    held = held_pids(host, sid)
+    return codex_tui_pid(cwd, held) if harness == "codex" else opencode_tui_pid(cwd, held, sid)
+
+
+def tmux_pane_of(pid: int) -> str:
+    """The tmux pane (session:window.pane) whose terminal ``pid`` runs on, or ''. For hooks that run
+    under a background server, whose own TMUX variables say nothing about the window."""
+    if not (isinstance(pid, int) and pid > 0):
+        return ""
+    tty = _proc_info(pid)[2]
+    if not tty:
+        return ""
+    dev = tty if tty.startswith("/dev/") else "/dev/" + tty
+    try:
+        out = subprocess.run(["tmux", "list-panes", "-a", "-F", "#{pane_tty} #S:#I.#P"], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=0.5).stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    for line in out.splitlines():
+        t, _, name = line.partition(" ")
+        if t == dev and core._TMUX_OK.match(name):
+            return name
+    return ""
 
 
 def held_pids(host: str, but: str = "") -> set:
@@ -190,6 +258,16 @@ def is_registrable_codex(d: dict) -> tuple:
     words = args.split()
     if len(words) > 1 and words[1] in ("exec", "e", "review"):
         return False, "non-interactive (codex %s)" % words[1]
+    return True, ""
+
+
+def is_registrable_opencode(d: dict) -> tuple:
+    """(ok, reason). The plugin leaves out subagent sessions; `opencode run` is non-interactive."""
+    if d.get("parent_id"):
+        return False, "subagent session"
+    procs = _terminal_procs("opencode", d.get("cwd") or "")
+    if procs and not any(_opencode_tui_args(a) for _, a in procs) and any(a.split()[1:2] == ["run"] for _, a in procs):
+        return False, "non-interactive (opencode run)"
     return True, ""
 
 
@@ -254,10 +332,39 @@ def codex(event: str, d: dict) -> str:
     return handle("codex", event, d)
 
 
+OPENCODE_HOOK_EVENTS = ("UserPromptSubmit", "PostToolUse", "PermissionRequest", "PermissionReplied", "Stop",
+                        "StopFailure", "SessionEnd")
+
+
+def opencode(event: str, d: dict) -> str:
+    """Events from the agenthub plugin for OpenCode 2 (see opencode.py; the plugin maps OpenCode's
+    events to these names). UserPromptSubmit answers JSON: {"system": the registration notice, added
+    to every model request; "prompt": hub messages, appended to the user's prompt}."""
+    if event not in OPENCODE_HOOK_EVENTS:
+        return ""
+    if event == "PermissionReplied":
+        event = "ElicitationResult"  # answered: active again (only from waiting)
+    out = handle("opencode", event, d)
+    if event != "UserPromptSubmit":
+        return ""
+    cfg = config.load()
+    rec = sessions.load_record(config.host_name(cfg), d.get("session_id", ""))
+    if not rec or rec.get("ended") or not rec.get("agent"):
+        return ""
+    system = _context_message(cfg, rec["agent"])
+    return json.dumps({"system": system, "prompt": "" if out == system else out})
+
+
 def _start_pid(harness: str, d: dict) -> int:
     """The process whose exit ends the session. Codex in its default mode runs hooks under a shared
     app-server that outlives (and restarts under) the terminal session: use the terminal codex
     process instead, or 0 (unknown) if it cannot be identified."""
+    if harness == "opencode":
+        # Plugins run inside OpenCode's background service: the session's process is the window.
+        host = config.host_name(config.load())
+        pid = opencode_tui_pid(d.get("cwd") or "", held_pids(host, d.get("session_id", "")), d.get("session_id", ""))
+        publish.log(host, "opencode %s: terminal process %s" % (str(d.get("session_id", ""))[:12], pid or "unknown"))
+        return pid
     if harness != "codex":
         return harness_pid(harness)
     chain = []
@@ -276,7 +383,21 @@ def _start_pid(harness: str, d: dict) -> int:
 
 
 def registrable(harness: str, d: dict) -> tuple:
+    if harness == "opencode":
+        return is_registrable_opencode(d)
     return is_registrable_codex(d) if harness == "codex" else is_registrable_claude(d)
+
+
+def _register(cfg: dict, harness: str, sid: str, d: dict, source: str) -> tuple:
+    """Register the session; returns (agent, pid)."""
+    pid = _start_pid(harness, d)
+    extra = {}
+    if harness == "opencode":
+        # The hook runs under OpenCode's service, whose TMUX and job variables are not the window's.
+        extra = {"tmux": tmux_pane_of(pid), "job": ""}
+    agent = core.session_start(cfg, harness, sid, pid, d.get("cwd") or os.getcwd(), source,
+                               transcript=_transcript(d), **extra)
+    return agent, pid
 
 
 def handle(harness: str, event: str, d: dict) -> str:
@@ -293,9 +414,7 @@ def handle(harness: str, event: str, d: dict) -> str:
         if not ok:
             publish.log(host, "SessionStart %s not registered: %s" % (sid, why))
             return ""
-        hpid = _start_pid(harness, d)
-        agent = core.session_start(cfg, harness, sid, hpid, d.get("cwd") or os.getcwd(),
-                                   d.get("source", "startup"), transcript=_transcript(d))
+        agent, hpid = _register(cfg, harness, sid, d, d.get("source", "startup"))
         if harness == "claude-code":
             _env_file_export(agent)
         else:
@@ -316,8 +435,7 @@ def handle(harness: str, event: str, d: dict) -> str:
         if event == "UserPromptSubmit" and not in_subagent and registrable(harness, d)[0]:
             # Hooks installed mid-session, or a session marked ended that is still in use (Codex sends
             # SessionEnd when its shared server restarts): register (again) now.
-            agent = core.session_start(cfg, harness, sid, _start_pid(harness, d), d.get("cwd") or os.getcwd(),
-                                       "late" if rec is None else "revived", transcript=_transcript(d))
+            agent, _ = _register(cfg, harness, sid, d, "late" if rec is None else "revived")
             if rec is not None:
                 publish.log(host, "%s %s: activity after session end; registered again" % (harness, sid[:8]))
                 core.set_state(cfg, sid, "active")
@@ -386,7 +504,8 @@ def run(harness: str, event: str) -> int:
         signal.setitimer(signal.ITIMER_REAL, budget)
         try:
             d = _read_input()
-            out = handle(harness, event, d) if harness == "claude-code" else codex(event, d) if harness == "codex" else ""
+            out = handle(harness, event, d) if harness == "claude-code" else codex(event, d) if harness == "codex" \
+                else opencode(event, d) if harness == "opencode" else ""
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
         if out:

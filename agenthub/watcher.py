@@ -28,6 +28,9 @@ from . import config, core, publish, sessions, util
 INTERVAL = float(os.environ.get("AGENTHUB_WATCH_INTERVAL", "5"))
 STUCK_AFTER = float(os.environ.get("AGENTHUB_STUCK_AFTER", str(30 * 60)))
 MAX_LIFETIME = 48 * 3600
+# Harnesses whose hooks run under a shared server that outlives the terminal window: the session's
+# process is the terminal client (found by terminal and folder), and its sessions are watched until it exits.
+SERVER_HARNESSES = ("codex", "opencode")
 TAIL_BYTES = 256 * 1024
 INTERRUPT_PREFIX = "[Request interrupted by user"
 
@@ -186,19 +189,21 @@ def step(cfg: dict, host: str, sid: str) -> str:
         return "exit"
     state = rec.get("state")
     pid = rec.get("pid", -1)
-    if rec.get("harness") == "codex" and not (isinstance(pid, int) and pid > 0) and rec.get("node") == util.node():
-        # Behind Codex's shared server: keep looking for the terminal codex process.
+    server_mode = rec.get("harness") in SERVER_HARNESSES
+    if server_mode and not (isinstance(pid, int) and pid > 0) and rec.get("node") == util.node():
+        # Behind the harness's shared server: keep looking for the terminal process.
         from . import hooks
-        found = hooks.codex_tui_pid(rec.get("cwd", ""), hooks.held_pids(host, sid))
+        found = hooks.terminal_pid(rec["harness"], rec.get("cwd", ""), host, sid)
         if found:
             rec["pid"] = pid = found
             sessions.save_record(host, rec)
-            publish.log(host, "watcher %s: codex terminal process is %d" % (sid[:8], found))
+            publish.log(host, "watcher %s: %s terminal process is %d" % (sid[:8], rec["harness"], found))
     gone = rec.get("node") == util.node() and isinstance(pid, int) and pid > 0 and not util.pid_alive(pid)
     if state not in ("active", "waiting"):
-        # Codex does not always send SessionEnd (seen: /exit after an interrupted command), so its
-        # sessions are watched until the process exits. Claude Code's SessionEnd is reliable.
-        if rec.get("harness") != "codex":
+        # Codex does not always send SessionEnd (seen: /exit after an interrupted command) and OpenCode
+        # sends none when its window closes, so their sessions are watched until the process exits.
+        # Claude Code's SessionEnd is reliable.
+        if not server_mode:
             return "exit"
         if gone:
             core.sweep_dead(cfg, host)
@@ -219,7 +224,7 @@ def step(cfg: dict, host: str, sid: str) -> str:
             publish.log(host, "watcher %s: transcript moved on -> active" % sid[:8])
             return "active"
         before = set(rec.get("children_at_wait") or [])
-        new = [p for p in children(rec["pid"]) if p not in before]
+        new = [p for p in children(pid) if p not in before] if isinstance(pid, int) and pid > 0 else []
         if new:
             core.set_state(cfg, sid, "active", only_from=("waiting",))
             publish.log(host, "watcher %s: new child process %s -> active" % (sid[:8], new[0]))

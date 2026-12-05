@@ -183,7 +183,8 @@ Model commands: section 3.2. Internal: `agenthub hook <harness> <event>`, `agent
 
 The human-only commands (`setup-remote`, `upgrade`, `rotate`, `config-merge`, and the installer) refuse
 to run when the environment shows an agent session (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`,
-`AGENTHUB_AGENT`, and the Codex/OpenCode variables, to be confirmed in step 6). This is a guardrail
+`AGENTHUB_AGENT`, `CODEX_SESSION_ID`/`CODEX_THREAD_ID`/`CODEX_SANDBOX`, and `OPENCODE`/`OPENCODE_SESSION_ID`,
+which the agenthub OpenCode plugin sets). This is a guardrail
 against an agent reinstalling or re-keying the tool by itself, not a security boundary. The installer adds
 Claude Code allow rules for the agent commands only (`Bash(agenthub <cmd> *)` for status, ask, tell,
 reply, read, save, done, wait, inbox), never `Bash(agenthub *)`.
@@ -205,9 +206,9 @@ reply, read, save, done, wait, inbox), never `Bash(agenthub *)`.
 
 When the model runs `agenthub` from its shell tool, resolve the session in this order:
 1. `AGENTHUB_AGENT` in the environment. Hooks should set it for the session where the harness allows
-   (**VERIFY**: Claude Code `CLAUDE_ENV_FILE` at session start; OpenCode plugin shell-environment hook).
-2. A session id variable provided by the harness (**VERIFY**: Claude Code sets `CLAUDE_CODE_SESSION_ID`
-   for shell commands; find the Codex and OpenCode equivalents).
+   (Claude Code: `CLAUDE_ENV_FILE` at session start).
+2. A session id variable: `CLAUDE_CODE_SESSION_ID` (Claude Code), `CODEX_SESSION_ID`/`CODEX_THREAD_ID`
+   (Codex), `OPENCODE_SESSION_ID` (set by the agenthub plugin for OpenCode).
 3. Exactly one live registered session on this host whose `cwd` contains the current directory.
 If the result is ambiguous, **refuse with a clear message** rather than guess. Print the resolved name
 in every command's output.
@@ -329,8 +330,37 @@ partly wrong, so read the current docs:**
     within ~5 s of it exiting; an unknown process is never swept as dead (the name claim falls back to
     the heartbeat); a prompt in a session marked ended registers it again. Zombie processes count as
     dead (npm's launcher leaves one).
-- **OpenCode:** a JS/TS plugin in the user plugin directory (check the exact directory name) that calls
-  the CLI; the plugin API reportedly can add context and set shell environment variables.
+- **OpenCode 2** (verified with 2.0.18 and a logging probe plugin, Mac, service mode and `--standalone`):
+  - No command hooks. Plugins are JS/TS files in `~/.config/opencode/plugins/` (auto-loaded; also
+    `.opencode/plugins/` in a project), `export default { id, setup(ctx) }` (`@opencode/plugin` 2.0.18).
+    They run inside the background service (`opencode serve --service`) shared by all windows, once
+    per project folder; a window is a client process `opencode` on a terminal.
+  - agenthub's plugin (`agenthub hooks install opencode` writes `plugins/agenthub.js`) forwards events
+    to `agenthub hook opencode <event>`: `session.hook("prompt")` -> UserPromptSubmit (registers the
+    session on its first prompt, like Codex; hub messages are appended to the prompt text, which the
+    model sees); `session.hook("context")` adds the registration notice as a system part to every
+    model request (survives compaction, not shown); events `session.execution.succeeded|failed|
+    interrupted` -> idle (Esc sends `interrupted`, `reason: "user"`); `permission.asked|replied` ->
+    waiting/active; `tool.hook("execute.after")` -> heartbeat (at most once a minute); `session.deleted`
+    -> SessionEnd. Subagent sessions (`parentID`) are not registered; their permission prompts make the
+    parent wait.
+  - The agent's shell: `tool.hook("execute.before")` carries the sessionID and the command and is
+    followed at once by `shell.hook("create.before")`, which can change the environment but has no
+    sessionID; the plugin matches them by command and sets `OPENCODE_SESSION_ID` (and `OPENCODE=1`).
+    It removes other harnesses' variables: the service inherits the environment it was started from
+    (seen: `CLAUDECODE` and `CLAUDE_CODE_SESSION_ID`, the service having started from a Claude Code shell).
+  - Closing a window sends no event: the session's process is the window, found by terminal and folder
+    (its working directory or a folder argument), preferring one started with `--session <id>`; one
+    window may hold several sessions (tabs). Two windows in one folder: unknown, as with Codex. The
+    watcher marks the session stopped within ~5 s of the window exiting; a later prompt revives it.
+    The tmux pane is found from the window's terminal (the service's own TMUX says nothing).
+  - Session ids: `ses_` + 26 characters. Resume: `opencode --session <id>`. `opencode run` (one-shot)
+    sessions are not registered.
+  - Permissions (V2 `permissions` list, last match wins, ` *` patterns match the bare command) allow
+    shell commands by default, so no allow rules are installed and `opencode.json` (which holds
+    provider keys) is never touched.
+  - Not verified: Linux (OpenCode is not installed on nwx; the window lookup uses /proc as for Codex),
+    the plugin picking up a reinstall without `opencode service restart`.
 
 **Instructions for the model** (a Claude Code skill and the same text as an `AGENTS.md` snippet):
 - Post `agenthub status` at milestones; run `agenthub done "result"` when finished.

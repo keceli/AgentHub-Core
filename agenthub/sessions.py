@@ -22,7 +22,7 @@ SESSION_ENV_VARS = (
     "CLAUDE_CODE_SESSION_ID",  # verified: set by Claude Code for its shell tool
     "CODEX_SESSION_ID",  # verified (codex 0.162): equals the hooks' session_id
     "CODEX_THREAD_ID",  # verified (codex 0.162): same value
-    # OpenCode: to be verified.
+    "OPENCODE_SESSION_ID",  # set by the agenthub OpenCode plugin for the agent's shell (verified, 2.0.18)
 )
 _SID_SAFE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 

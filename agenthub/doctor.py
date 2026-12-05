@@ -157,6 +157,20 @@ def _codex(r: Report) -> None:
         "present" if ok else "missing or outdated (agenthub commands fail inside the Codex sandbox)"))
 
 
+def _opencode(r: Report) -> None:
+    from . import opencode
+    if not (shutil.which("opencode") or os.path.isdir(opencode.config_dir())):
+        return
+    try:
+        with open(opencode.plugin_path(), encoding="utf-8") as f:
+            have = f.read()
+    except OSError:
+        have = ""
+    r.add(OK if have == opencode.plugin_text() else WARN, "OpenCode plugin: %s" % (
+        "installed" if have == opencode.plugin_text() else
+        ("outdated" if have else "missing") + "; run `agenthub hooks install opencode`"))
+
+
 def _human_credentials(cfg: dict, r: Report) -> None:
     """Design 5.5: anything posted with the human's account counts as [human]. Warn when an agent on
     this machine could post as the human."""
@@ -246,6 +260,7 @@ def run(cfg: dict) -> Report:
     _queue(host, r)
     _hooks(r)
     _codex(r)
+    _opencode(r)
     _human_credentials(cfg, r)
     opts = ["%s=%s" % (o, "on" if config.option(cfg, host, o) else "off") for o in sorted(config.OPTIONS)]
     r.add(OK, "options: %s" % ", ".join(opts))

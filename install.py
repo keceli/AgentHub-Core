@@ -272,6 +272,9 @@ def main() -> None:
             install_hooks(wp, "claude-code", "~/.claude/settings.json (hooks and allow rules)", a.no_prompt)
         if shutil.which("codex") or os.path.isdir(os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")):
             install_hooks(wp, "codex", "~/.codex/hooks.json and ~/.codex/rules/agenthub.rules", a.no_prompt)
+        xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+        if shutil.which("opencode") or os.path.isdir(os.path.join(xdg, "opencode")):
+            install_hooks(wp, "opencode", "~/.config/opencode/plugins/agenthub.js (a new plugin file)", a.no_prompt)
     print("doctor:", flush=True)
     subprocess.run([wp, "doctor"], env=dict(os.environ, AGENTHUB_HOST=host))
 
