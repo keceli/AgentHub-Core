@@ -146,11 +146,13 @@ def _terminal_procs(comm: str, cwd: str) -> list:
                 if line.startswith("p"):
                     pid = int(line[1:]) if line[1:].isdigit() else 0
                 elif line.startswith("n") and pid:
-                    info = subprocess.run(["ps", "-o", "tty=,comm=,args=", "-p", str(pid)], stdout=subprocess.PIPE,
-                                          stderr=subprocess.DEVNULL, timeout=0.3).stdout.decode().split(None, 2)
-                    if len(info) == 3 and info[0] not in ("??", "?") and os.path.basename(info[1]) == comm \
-                            and in_dir(line[1:], info[2]):
-                        found.append((pid, info[2]))
+                    # Not `comm=`: ps cuts that column to 16 characters when others follow it, and a
+                    # client started by its full path (/Users/x/.opencode/bin/opencode) then fails.
+                    info = subprocess.run(["ps", "-o", "tty=,args=", "-p", str(pid)], stdout=subprocess.PIPE,
+                                          stderr=subprocess.DEVNULL, timeout=0.3).stdout.decode().strip().split(None, 1)
+                    if len(info) == 2 and info[0] not in ("??", "?") \
+                            and os.path.basename(info[1].split()[0]) == comm and in_dir(line[1:], info[1]):
+                        found.append((pid, info[1]))
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
     return found
