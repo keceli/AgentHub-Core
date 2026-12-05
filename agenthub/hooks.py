@@ -131,6 +131,10 @@ def claude_code(event: str, d: dict) -> str:
             sid, d.get("source"), harness_pid(), os.environ.get("CLAUDE_CODE_ENTRYPOINT", ""), agent))
         return _context_message(cfg, agent)
 
+    if event != "PostToolUse":
+        detail = d.get("notification_type") or d.get("reason") or d.get("error") or \
+            ("interrupt" if d.get("is_interrupt") else "") or d.get("tool_name") or ""
+        publish.log(host, "hook %s %s %s%s" % (event, sid[:8], detail, " (subagent)" if in_subagent else ""))
     rec = sessions.load_record(host, sid)
     if rec is None:
         if event == "UserPromptSubmit" and not in_subagent and is_registrable_claude(d)[0]:
