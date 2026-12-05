@@ -320,9 +320,15 @@ partly wrong, so read the current docs:**
     not registered. Esc sends `Interrupt` (-> idle within a second).
   - SessionEnd is not always sent (seen once on `/exit` right after an interrupted command), so the
     watcher runs for a Codex session's whole life and marks it stopped within ~5 s of the process exiting.
-  - Open: hooks were tested in Codex's embedded mode (`--dangerously-bypass-hook-trust` forces it). In
-    the default mode Codex uses a shared background server; whether hooks then still run as children of
-    the terminal's codex process must be checked once the hooks are trusted for real.
+  - Default mode (verified on macOS and Linux after the hooks were trusted): Codex serves sessions from a
+    shared app-server (a daemon, here 0.174, newer than the 0.162/0.163 CLI). Hooks then run under the
+    server or a helper, not the terminal's codex, and the server restarting sends SessionEnd (twice)
+    while the terminal session goes on. So: the session's process is the terminal `codex` found by its
+    terminal and working directory (`lsof` on macOS, `/proc` on Linux; unknown if not exactly one);
+    a Codex SessionEnd is ignored while that process lives, and the watcher marks the session stopped
+    within ~5 s of it exiting; an unknown process is never swept as dead (the name claim falls back to
+    the heartbeat); a prompt in a session marked ended registers it again. Zombie processes count as
+    dead (npm's launcher leaves one).
 - **OpenCode:** a JS/TS plugin in the user plugin directory (check the exact directory name) that calls
   the CLI; the plugin API reportedly can add context and set shell environment variables.
 

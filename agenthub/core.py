@@ -154,7 +154,8 @@ def sweep_dead(cfg: dict, host: str) -> list:
         if rec.get("ended"):
             sessions.prune_if_old(host, rec)
             continue
-        if rec.get("node") == me and not util.pid_alive(rec.get("pid", -1)):
+        pid = rec.get("pid", -1)
+        if rec.get("node") == me and isinstance(pid, int) and pid > 0 and not util.pid_alive(pid):
             dead.append(rec)
         else:
             live_agents.add(rec.get("agent"))

@@ -69,10 +69,15 @@ def project_name(cwd: str) -> str:
 
 
 def _holder_alive(claim: dict, host: str) -> bool:
-    if claim.get("node") == util.node():
-        return util.pid_alive(claim.get("pid", -1))
-    # Another node with the same host name: cannot see its pids; use its heartbeat.
+    pid = claim.get("pid", -1)
+    if claim.get("node") == util.node() and isinstance(pid, int) and pid > 0:
+        return util.pid_alive(pid)
+    # Another node with the same host name (its pids are not visible), or a session whose process is
+    # unknown (Codex behind its shared server): use its heartbeat.
     sid = claim.get("session_id", "")
+    rec = util.read_json(_record_path(host, sid)) if sid else None
+    if rec and rec.get("ended"):
+        return False
     try:
         last = util.mtime(beat_path(host, sid)) or util.mtime(_record_path(host, sid)) or 0
     except IdentityError:

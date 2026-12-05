@@ -207,3 +207,82 @@ class RolloutTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodexServerModeTest(Env):
+    """Codex's default mode: hooks run under a shared app-server that can restart (sending SessionEnd)
+    while the terminal session goes on. Process lookups are stubbed; the decisions are real."""
+
+    def setUp(self):
+        super().setUp()
+        self.tui = self.live_pid()
+        self.saved_fns = (hooks._ancestor, hooks.codex_tui_pid)
+        hooks._ancestor = lambda names: (4242, "codex app-server --listen unix://")
+        hooks.codex_tui_pid = lambda cwd: self.tui
+
+    def tearDown(self):
+        hooks._ancestor, hooks.codex_tui_pid = self.saved_fns
+        super().tearDown()
+
+    def ev(self, event, **f):
+        d = {"session_id": uid(1), "cwd": self.proj, "hook_event_name": event, "transcript_path": None}
+        d.update(f)
+        return hooks.codex(event, d)
+
+    def rec(self):
+        return sessions.load_record("alpha", uid(1))
+
+    def test_terminal_process_recorded_and_server_restart_ignored(self):
+        self.assertIn("registered as agent alpha/mlp", self.ev("SessionStart", source="startup"))
+        self.assertEqual(self.rec()["pid"], self.tui, "the terminal codex, not the server")
+        self.ev("UserPromptSubmit", prompt="hi")
+        self.ev("SessionEnd", reason="other")  # the server restarted
+        self.assertFalse(self.rec()["ended"])
+        self.assertEqual(self.rec()["state"], "active")
+        proc = self._procs[0]
+        proc.kill()
+        proc.wait()
+        self.assertEqual(watcher.step(self.cfg, "alpha", uid(1)), "stopped", "the watcher sees the exit")
+        self.assertEqual(self.rec()["state"], "stopped")
+
+    def test_unknown_terminal_process_is_never_swept_and_revives_on_activity(self):
+        from agenthub import core
+        hooks.codex_tui_pid = lambda cwd: 0
+        self.ev("SessionStart", source="startup")
+        self.assertEqual(self.rec()["pid"], 0)
+        self.assertEqual(core.sweep_dead(self.cfg, "alpha"), [], "pid unknown: not dead")
+        self.ev("SessionEnd", reason="other")
+        self.assertEqual(self.rec()["state"], "stopped")
+        out = self.ev("UserPromptSubmit", prompt="still here")
+        self.assertFalse(self.rec()["ended"])
+        self.assertEqual(self.rec()["state"], "active")
+        self.assertEqual(self.rec()["agent"], "alpha/mlp")
+        self.assertIsInstance(out, str)
+
+    def test_watcher_finds_the_terminal_process_later(self):
+        hooks.codex_tui_pid = lambda cwd: 0
+        self.ev("SessionStart", source="startup")
+        self.assertEqual(watcher.step(self.cfg, "alpha", uid(1)), "")
+        hooks.codex_tui_pid = lambda cwd: self.tui
+        watcher.step(self.cfg, "alpha", uid(1))
+        self.assertEqual(self.rec()["pid"], self.tui)
+
+    def test_name_claim_with_unknown_pid_held_while_the_session_beats(self):
+        hooks.codex_tui_pid = lambda cwd: 0
+        self.ev("SessionStart", source="startup")
+        from agenthub import core
+        other = core.session_start(self.cfg, "claude-code", uid(2), self.live_pid(), self.proj)
+        self.assertEqual(other, "alpha/mlp-2")
+
+
+class ZombieTest(unittest.TestCase):
+    def test_unreaped_child_counts_as_dead(self):
+        from agenthub import util
+        p = subprocess.Popen(["true"])
+        time.sleep(0.5)  # exited, not yet waited for: a zombie
+        self.assertFalse(util.pid_alive(p.pid))
+        p.wait()
+        q = subprocess.Popen(["sleep", "5"])
+        self.assertTrue(util.pid_alive(q.pid))
+        q.kill()
+        q.wait()

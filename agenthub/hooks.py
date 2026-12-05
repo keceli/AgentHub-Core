@@ -76,6 +76,53 @@ def _ancestor(names: tuple) -> tuple:
     return os.getppid(), ""
 
 
+def codex_tui_pid(cwd: str) -> int:
+    """The terminal `codex` process of a session served by Codex's shared app-server, found by its
+    working directory. 0 unless exactly one matches. Verified on macOS with codex 0.162 / server 0.174."""
+    want = os.path.realpath(cwd) if cwd else ""
+    if not want:
+        return 0
+    found = []
+    try:
+        if os.path.isdir("/proc/self/fd"):
+            for p in os.listdir("/proc"):
+                if not p.isdigit():
+                    continue
+                try:
+                    with open("/proc/%s/comm" % p) as f:
+                        if f.read().strip() != "codex":
+                            continue
+                    with open("/proc/%s/cmdline" % p, "rb") as f:
+                        args = f.read().replace(b"\0", b" ").decode("utf-8", "replace")
+                    tty = os.readlink("/proc/%s/fd/0" % p)
+                    pcwd = os.readlink("/proc/%s/cwd" % p)
+                except OSError:
+                    continue
+                if tty.startswith(("/dev/pts/", "/dev/tty")) and pcwd == want and _codex_tui_args(args):
+                    found.append(int(p))
+        else:
+            out = subprocess.run(["lsof", "-a", "-d", "cwd", "-c", "codex", "-Fpn"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=0.6).stdout.decode("utf-8", "replace")
+            pid = 0
+            for line in out.splitlines():
+                if line.startswith("p"):
+                    pid = int(line[1:]) if line[1:].isdigit() else 0
+                elif line.startswith("n") and pid and os.path.realpath(line[1:]) == want:
+                    info = subprocess.run(["ps", "-o", "tty=,comm=,args=", "-p", str(pid)], stdout=subprocess.PIPE,
+                                          stderr=subprocess.DEVNULL, timeout=0.3).stdout.decode().split(None, 2)
+                    if len(info) == 3 and info[0] not in ("??", "?") and os.path.basename(info[1]) == "codex" \
+                            and _codex_tui_args(info[2]):
+                        found.append(pid)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0
+    return found[0] if len(found) == 1 else 0
+
+
+def _codex_tui_args(args: str) -> bool:
+    words = args.split()
+    return not (len(words) > 1 and words[1] in ("exec", "e", "review", "app-server", "exec-server", "mcp"))
+
+
 def harness_pid(harness: str = "claude-code") -> int:
     """Pid of the harness process: CLAUDE_PID if set (Claude Code), else the nearest matching ancestor."""
     if harness == "claude-code":
@@ -168,6 +215,19 @@ def codex(event: str, d: dict) -> str:
     return handle("codex", event, d)
 
 
+def _start_pid(harness: str, d: dict) -> int:
+    """The process whose exit ends the session. Codex in its default mode runs hooks under a shared
+    app-server that outlives (and restarts under) the terminal session: use the terminal codex
+    process instead, or 0 (unknown) if it cannot be identified."""
+    if harness != "codex":
+        return harness_pid(harness)
+    tui = codex_tui_pid(d.get("cwd") or "")
+    if tui:
+        return tui
+    pid, args = _ancestor(HARNESS_COMMS["codex"])
+    return 0 if "app-server" in args.split()[1:3] or not util.pid_alive(pid) else pid
+
+
 def registrable(harness: str, d: dict) -> tuple:
     return is_registrable_codex(d) if harness == "codex" else is_registrable_claude(d)
 
@@ -186,7 +246,7 @@ def handle(harness: str, event: str, d: dict) -> str:
         if not ok:
             publish.log(host, "SessionStart %s not registered: %s" % (sid, why))
             return ""
-        hpid = harness_pid(harness)
+        hpid = _start_pid(harness, d)
         agent = core.session_start(cfg, harness, sid, hpid, d.get("cwd") or os.getcwd(),
                                    d.get("source", "startup"), transcript=_transcript(d))
         if harness == "claude-code":
@@ -205,11 +265,17 @@ def handle(harness: str, event: str, d: dict) -> str:
         detail = (str(detail).strip().splitlines() or [""])[0][:120]
         publish.log(host, "hook %s %s %s%s" % (event, sid[:8], detail, " (subagent)" if in_subagent else ""))
     rec = sessions.load_record(host, sid)
-    if rec is None:
+    if rec is None or (rec.get("ended") and event == "UserPromptSubmit"):
         if event == "UserPromptSubmit" and not in_subagent and registrable(harness, d)[0]:
-            # Hooks installed mid-session: register now.
-            agent = core.session_start(cfg, harness, sid, harness_pid(harness), d.get("cwd") or os.getcwd(), "late",
-                                       transcript=_transcript(d))
+            # Hooks installed mid-session, or a session marked ended that is still in use (Codex sends
+            # SessionEnd when its shared server restarts): register (again) now.
+            agent = core.session_start(cfg, harness, sid, _start_pid(harness, d), d.get("cwd") or os.getcwd(),
+                                       "late" if rec is None else "revived", transcript=_transcript(d))
+            if rec is not None:
+                publish.log(host, "%s %s: activity after session end; registered again" % (harness, sid[:8]))
+                core.set_state(cfg, sid, "active")
+                watcher.ensure(host, sid)
+                return issues.deliver(host, agent)
             watcher.ensure(host, sid)
             return _context_message(cfg, agent)
         return ""
@@ -250,6 +316,13 @@ def handle(harness: str, event: str, d: dict) -> str:
         return ""
     if event == "SessionEnd":
         reason = d.get("reason", "")
+        pid = rec.get("pid", -1)
+        if harness == "codex" and isinstance(pid, int) and pid > 0 and util.pid_alive(pid):
+            # Codex sends SessionEnd when its shared server restarts, while the terminal session goes on
+            # (seen on macOS and Linux). The watcher marks the session stopped within seconds of the
+            # terminal codex process exiting, so a real exit is not missed.
+            publish.log(host, "SessionEnd %s ignored: codex terminal process %d still running" % (sid[:8], pid))
+            return ""
         core.session_end(cfg, sid, handover=reason in ("clear", "resume"))
         publish.log(host, "SessionEnd %s reason=%s" % (sid, reason))
         return ""

@@ -185,7 +185,16 @@ def step(cfg: dict, host: str, sid: str) -> str:
     if not rec or rec.get("ended"):
         return "exit"
     state = rec.get("state")
-    gone = rec.get("node") == util.node() and not util.pid_alive(rec.get("pid", -1))
+    pid = rec.get("pid", -1)
+    if rec.get("harness") == "codex" and not (isinstance(pid, int) and pid > 0) and rec.get("node") == util.node():
+        # Behind Codex's shared server: keep looking for the terminal codex process.
+        from . import hooks
+        found = hooks.codex_tui_pid(rec.get("cwd", ""))
+        if found:
+            rec["pid"] = pid = found
+            sessions.save_record(host, rec)
+            publish.log(host, "watcher %s: codex terminal process is %d" % (sid[:8], found))
+    gone = rec.get("node") == util.node() and isinstance(pid, int) and pid > 0 and not util.pid_alive(pid)
     if state not in ("active", "waiting"):
         # Codex does not always send SessionEnd (seen: /exit after an interrupted command), so its
         # sessions are watched until the process exits. Claude Code's SessionEnd is reliable.
