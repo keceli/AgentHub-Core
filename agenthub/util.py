@@ -1,0 +1,97 @@
+"""Small helpers shared by every module: time, files, processes."""
+from __future__ import annotations
+
+import datetime as _dt
+import errno
+import json
+import os
+import socket
+import tempfile
+import time
+
+
+def now_ts() -> float:
+    return time.time()
+
+
+def iso(ts: float | None = None) -> str:
+    """UTC timestamp in the form 2026-12-05T04:03:00Z."""
+    if ts is None:
+        ts = time.time()
+    return _dt.datetime.fromtimestamp(int(ts), _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_iso(s: str) -> float | None:
+    try:
+        d = _dt.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        return None
+    return d.replace(tzinfo=_dt.timezone.utc).timestamp()
+
+
+def node() -> str:
+    """The physical machine this process runs on (may be a compute node)."""
+    return socket.gethostname()
+
+
+def pid_alive(pid: int) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError as e:
+        return e.errno == errno.EPERM
+    return True
+
+
+def ensure_dir(path: str, mode: int = 0o700) -> str:
+    os.makedirs(path, mode=mode, exist_ok=True)
+    return path
+
+
+def atomic_write(path: str, data, mode: int = 0o600) -> None:
+    """Write via a temp file in the same directory, then rename."""
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    d = os.path.dirname(path) or "."
+    ensure_dir(d)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=d)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def read_json(path: str, default=None):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path: str, obj) -> None:
+    atomic_write(path, json.dumps(obj, indent=1, sort_keys=True) + "\n")
+
+
+def touch(path: str) -> None:
+    ensure_dir(os.path.dirname(path))
+    with open(path, "a"):
+        pass
+    os.utime(path, None)
+
+
+def mtime(path: str) -> float | None:
+    try:
+        return os.stat(path).st_mtime
+    except OSError:
+        return None

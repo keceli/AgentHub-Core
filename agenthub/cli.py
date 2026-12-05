@@ -1,0 +1,194 @@
+"""Command line. Model commands print the resolved agent name in every output (design 6.2)."""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+
+from . import __version__, config, core, publish, render, sessions, util
+from .lock import Lock
+
+MODEL_HELP = """model commands:
+  status "one line"     record a milestone
+  save <file>           keep a small artifact in my folder
+  done "one line"       the task is finished
+human commands:
+  ls [--all]            what runs where
+internal:
+  publish, session-start, session-end, git-credential
+"""
+
+
+def _cfg():
+    return config.load()
+
+
+def _say(agent: str, msg: str) -> None:
+    print("[agenthub %s] %s" % (agent, msg))
+
+
+def cmd_status(a):
+    agent = core.status(_cfg(), " ".join(a.text))
+    _say(agent, "status recorded")
+
+
+def cmd_done(a):
+    agent = core.done(_cfg(), " ".join(a.text))
+    _say(agent, "marked done")
+
+
+def cmd_save(a):
+    agent, name, note = core.save(_cfg(), a.file, a.name)
+    _say(agent, "saved artifacts/%s (%s)" % (name, note))
+
+
+def cmd_publish(a):
+    cfg = _cfg()
+    host = config.host_name(cfg)
+    r = publish.publish(cfg, host, wait=a.wait)
+    if not a.quiet:
+        print("publish: %s (%d operations still queued)" % (r, len(publish.pending(host))))
+    return 0 if r in ("ok", "empty", "busy") else 1
+
+
+def cmd_session_start(a):
+    agent = core.session_start(_cfg(), a.harness, a.session_id, a.pid or os.getppid(), a.cwd or os.getcwd(),
+                               a.source)
+    print(agent)
+
+
+def cmd_session_end(a):
+    agent = core.session_end(_cfg(), a.session_id)
+    print(agent or "")
+
+
+def cmd_ls(a):
+    cfg = _cfg()
+    host = config.host_name(cfg)
+    note = ""
+    lock = Lock(os.path.join(config.state_dir(host), "publish.lock"), remote_stale=600)
+    if lock.acquire(timeout=15):
+        try:
+            publish.ensure_clone(cfg, host)
+            publish.sync_to_remote(host)
+        except publish.PublishError as e:
+            note = "(could not reach the data repo; showing the last copy: %s)" % str(e)[:120]
+        finally:
+            lock.release()
+    else:
+        note = "(a publish is in progress; showing the last copy)"
+    agents, ignored = render.load_agents(publish.clone_dir(host))
+    groups, hidden = render.grouped(agents, time.time())
+    shown = [k for k, _ in render.GROUPS] if a.all else ["needs", "working", "idle"]
+    titles = dict(render.GROUPS)
+    queued = len(publish.pending(host))
+    for key in shown:
+        rows = groups[key]
+        print("%s (%d)" % (titles[key], len(rows)))
+        for ag in rows:
+            st = ag["state"] + (" (stale)" if render.is_stale(ag, time.time()) else "")
+            seen = ag.get("last_seen", "")
+            age = ""
+            t = util.parse_iso(seen)
+            if t:
+                m = int((time.time() - t) // 60)
+                age = "%dm ago" % m if m < 120 else "%dh ago" % (m // 60) if m < 2880 else "%dd ago" % (m // 1440)
+            print("  %-28s %-11s %-16s %-9s %s" % (ag["agent"], ag.get("harness", ""), st, age, ag.get("summary", "")))
+            cmd = render.resume_command(ag)
+            if cmd:
+                print("      %s" % cmd)
+    if not a.all:
+        rest = len(groups["stopped"]) + len(groups["done"]) + hidden
+        if rest:
+            print("(%d stopped/done not shown; --all)" % rest)
+    if ignored:
+        print("(%d invalid status files ignored)" % ignored)
+    if queued:
+        print("(%d local operations not yet published)" % queued)
+    if note:
+        print(note)
+
+
+def cmd_git_credential(a):
+    """git credential helper: answer only `get` for https://github.com, never fail."""
+    try:
+        attrs = {}
+        for line in sys.stdin:
+            line = line.rstrip("\n")
+            if not line:
+                break
+            if "=" in line:
+                k, v = line.split("=", 1)
+                attrs[k] = v
+        if a.action != "get" or attrs.get("protocol") != "https" or attrs.get("host") != "github.com":
+            return 0
+        cfg = config.load()
+        tok = cfg.get("token", "")
+        if tok:
+            sys.stdout.write("username=%s\npassword=%s\n\n" % (cfg.get("bot_user", "keceli-agents"), tok))
+    except Exception:
+        pass
+    return 0
+
+
+def cmd_version(a):
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    info = util.read_json(os.path.join(here, "INSTALLED.json"), {}) or {}
+    print("agenthub %s %s" % (__version__, info.get("commit", "(not installed)")))
+    print("python %s" % sys.executable)
+
+
+def build_parser():
+    p = argparse.ArgumentParser(prog="agenthub", epilog=MODEL_HELP,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd")
+
+    s = sub.add_parser("status", help="record a milestone")
+    s.add_argument("text", nargs="+")
+    s.set_defaults(fn=cmd_status)
+    s = sub.add_parser("done", help="the task is finished")
+    s.add_argument("text", nargs="+")
+    s.set_defaults(fn=cmd_done)
+    s = sub.add_parser("save", help="keep a small artifact")
+    s.add_argument("file")
+    s.add_argument("--name")
+    s.set_defaults(fn=cmd_save)
+    s = sub.add_parser("ls", help="what runs where")
+    s.add_argument("--all", action="store_true")
+    s.set_defaults(fn=cmd_ls)
+
+    s = sub.add_parser("publish", help="(internal) publish queued operations")
+    s.add_argument("--quiet", action="store_true")
+    s.add_argument("--wait", type=float, default=0.0)
+    s.set_defaults(fn=cmd_publish)
+    s = sub.add_parser("session-start", help="(internal) register a session")
+    s.add_argument("--harness", required=True)
+    s.add_argument("--session-id", required=True)
+    s.add_argument("--pid", type=int)
+    s.add_argument("--cwd")
+    s.add_argument("--source", default="startup")
+    s.set_defaults(fn=cmd_session_start)
+    s = sub.add_parser("session-end", help="(internal) end a session")
+    s.add_argument("--session-id", required=True)
+    s.set_defaults(fn=cmd_session_end)
+    s = sub.add_parser("git-credential", help="(internal) git credential helper")
+    s.add_argument("action")
+    s.set_defaults(fn=cmd_git_credential)
+    s = sub.add_parser("version")
+    s.set_defaults(fn=cmd_version)
+    return p
+
+
+def main(argv=None) -> int:
+    p = build_parser()
+    a = p.parse_args(argv)
+    if not getattr(a, "fn", None):
+        p.print_help()
+        return 0
+    try:
+        r = a.fn(a)
+        return r or 0
+    except (config.ConfigError, sessions.IdentityError, core.CommandError, publish.PublishError) as e:
+        sys.stderr.write("agenthub: %s\n" % e)
+        return 1

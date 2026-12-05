@@ -1,0 +1,20 @@
+#!/bin/sh
+# agenthub installer. Finds a Python >= 3.8, then runs install.py with it (isolated mode, -I,
+# so PYTHONPATH and user site-packages cannot change what runs).
+# Usage: ./install [--host NAME] [--ssh-alias ALIAS] [--no-prompt] [--data-repo URL]
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+
+ok() { "$1" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; }
+
+py=""
+for c in ${AGENTHUB_PYTHON:-} /usr/bin/python3 python3 python3.13 python3.12 python3.11 python3.10 python3.9 python3.8; do
+    p=$(command -v "$c" 2>/dev/null || true)
+    if [ -n "$p" ] && ok "$p"; then py=$p; break; fi
+done
+if [ -z "$py" ]; then
+    echo "agenthub install: no Python >= 3.8 found (set AGENTHUB_PYTHON=/path/to/python3)" >&2
+    exit 1
+fi
+command -v git >/dev/null 2>&1 || { echo "agenthub install: git is required" >&2; exit 1; }
+exec "$py" -I "$here/install.py" --python "$py" "$@"
