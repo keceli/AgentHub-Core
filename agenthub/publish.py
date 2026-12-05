@@ -49,10 +49,28 @@ def cache_dir(host):
     return os.path.join(_sd(host), "cache")
 
 
-def log(host, msg):
+def log_path(host: str) -> str:
+    return os.path.join(_sd(host), "agenthub.log")
+
+
+def open_log(host: str):
+    """The local log, append mode, created 600 (it may name paths and sessions)."""
+    util.ensure_dir(_sd(host))
+    path = log_path(host)
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     try:
-        util.ensure_dir(_sd(host))
-        with open(os.path.join(_sd(host), "agenthub.log"), "a", encoding="utf-8") as f:
+        if os.fstat(fd).st_mode & 0o077:
+            os.fchmod(fd, 0o600)
+    except OSError:
+        pass
+    return os.fdopen(fd, "a", encoding="utf-8")
+
+
+def log(host, msg):
+    """One line per call: newlines in ``msg`` are folded, and it is capped at 2000 characters."""
+    msg = " | ".join(str(msg).splitlines())[:2000]
+    try:
+        with open_log(host) as f:
             f.write("%s pid=%d %s\n" % (util.iso(), os.getpid(), msg))
     except OSError:
         pass
@@ -428,7 +446,7 @@ def spawn_publisher(host: str) -> None:
     env = dict(os.environ)
     env["AGENTHUB_HOST"] = host
     try:
-        logf = open(os.path.join(util.ensure_dir(_sd(host)), "agenthub.log"), "a")
+        logf = open_log(host)
         subprocess.Popen([sys.executable, "-I", ENTRY, "publish", "--quiet"], stdin=subprocess.DEVNULL,
                          stdout=logf, stderr=logf, env=env, start_new_session=True, close_fds=True,
                          cwd="/")

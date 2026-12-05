@@ -318,7 +318,7 @@ def spawn_refresh(host: str) -> None:
     if Lock(p["refresh_lock"]).holder_alive():
         return
     try:
-        logf = open(os.path.join(config.state_dir(host), "agenthub.log"), "a")
+        logf = publish.open_log(host)
         subprocess.Popen([sys.executable, "-I", publish.ENTRY, "refresh", "--quiet"], stdin=subprocess.DEVNULL,
                          stdout=logf, stderr=logf, env=dict(os.environ, AGENTHUB_HOST=host),
                          start_new_session=True, close_fds=True, cwd="/")

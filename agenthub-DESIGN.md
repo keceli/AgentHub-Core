@@ -304,6 +304,25 @@ partly wrong, so read the current docs:**
   notification is the fallback. Merge into `~/.claude/settings.json`; back up first.
 - **Codex:** current versions reportedly have lifecycle hooks similar to Claude Code's (they may need
   to be trusted by the user once); `notify` passes its JSON as a command-line argument. Use the hooks.
+  As built and verified with codex 0.162 (interactive, in tmux):
+  - Hooks go in `~/.codex/hooks.json` (same shape as Claude Code's): SessionStart, UserPromptSubmit,
+    PostToolUse (async), PermissionRequest (async), Stop, Interrupt, SessionEnd (Codex caps it at 3 s).
+    Payloads carry `session_id`, `transcript_path` (the rollout file), `cwd`, `source`, `turn_id`.
+    SessionStart fires at the first prompt, not at launch; its stdout reaches the model.
+    Codex must be told once to trust new or changed hooks (`/hooks`); `notify` is left alone (in use).
+  - The model's shell has `CODEX_SESSION_ID` (= the hooks' session_id), `CODEX_SANDBOX`,
+    `CODEX_SANDBOX_NETWORK_DISABLED`. The sandbox blocks network and writes outside the workspace, so
+    `~/.codex/rules/agenthub.rules` holds `prefix_rule(["agenthub", "<cmd>"], decision = "allow")` for
+    the agent commands, which runs them outside the sandbox (docs: "Run the command outside the sandbox
+    without prompting"). A compound command (`cd x && agenthub …`) does not match and stays sandboxed;
+    agenthub then explains this instead of failing obscurely.
+  - The hook's parent is the codex process; its arguments identify `codex exec` / `review`, which are
+    not registered. Esc sends `Interrupt` (-> idle within a second).
+  - SessionEnd is not always sent (seen once on `/exit` right after an interrupted command), so the
+    watcher runs for a Codex session's whole life and marks it stopped within ~5 s of the process exiting.
+  - Open: hooks were tested in Codex's embedded mode (`--dangerously-bypass-hook-trust` forces it). In
+    the default mode Codex uses a shared background server; whether hooks then still run as children of
+    the terminal's codex process must be checked once the hooks are trusted for real.
 - **OpenCode:** a JS/TS plugin in the user plugin directory (check the exact directory name) that calls
   the CLI; the plugin API reportedly can add context and set shell environment variables.
 

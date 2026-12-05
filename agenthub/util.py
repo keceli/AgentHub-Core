@@ -99,10 +99,11 @@ def mtime(path: str) -> float | None:
 
 # Environment variables that show a process runs inside a coding-agent session.
 # Claude Code: verified (its shell tool sets CLAUDECODE and CLAUDE_CODE_SESSION_ID).
-# Codex / OpenCode: candidates, to be verified in step 6.
+# Codex: verified. OpenCode: candidates, to be verified.
 AGENT_ENV_MARKERS = (
     "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "AGENTHUB_AGENT",
-    "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID", "OPENCODE", "OPENCODE_SESSION_ID",
+    "CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SANDBOX",  # verified (codex 0.162 shell tool)
+    "OPENCODE", "OPENCODE_SESSION_ID",
 )
 
 

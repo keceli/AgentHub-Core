@@ -61,8 +61,24 @@ def _texts(e: dict) -> list:
     return out
 
 
+CODEX_INTERRUPT = ("turn_aborted",)  # event_msg payload type; UNVERIFIED (the Interrupt hook is primary)
+
+
+def _is_entry(e: dict) -> bool:
+    """A conversation entry: Claude Code user/assistant lines, or any timestamped Codex rollout line
+    other than bookkeeping (token counts)."""
+    t = e.get("type")
+    if t in ("user", "assistant"):
+        return True
+    if "payload" in e and e.get("timestamp"):
+        p = e.get("payload")
+        return not (t == "event_msg" and isinstance(p, dict) and p.get("type") == "token_count") \
+            and t not in ("token_usage_record",)
+    return False
+
+
 def last_entry(path: str) -> dict | None:
-    """The last user/assistant entry of a JSONL transcript, reading only its tail."""
+    """The last conversation entry of a JSONL transcript, reading only its tail."""
     try:
         with open(path, "rb") as f:
             f.seek(0, os.SEEK_END)
@@ -76,7 +92,7 @@ def last_entry(path: str) -> dict | None:
             e = json.loads(line)
         except ValueError:
             continue
-        if isinstance(e, dict) and e.get("type") in ("user", "assistant"):
+        if isinstance(e, dict) and _is_entry(e):
             return e
     return None
 
@@ -91,6 +107,9 @@ def transcript_signal(path: str, since: float) -> str:
     if _entry_time(e) <= since:
         return ""
     if e.get("type") == "user" and any(s.startswith(INTERRUPT_PREFIX) for s in _texts(e)):
+        return "interrupt"
+    p = e.get("payload")
+    if e.get("type") == "event_msg" and isinstance(p, dict) and p.get("type") in CODEX_INTERRUPT:
         return "interrupt"
     return "moved"
 
@@ -166,9 +185,17 @@ def step(cfg: dict, host: str, sid: str) -> str:
     if not rec or rec.get("ended"):
         return "exit"
     state = rec.get("state")
+    gone = rec.get("node") == util.node() and not util.pid_alive(rec.get("pid", -1))
     if state not in ("active", "waiting"):
-        return "exit"
-    if rec.get("node") == util.node() and not util.pid_alive(rec.get("pid", -1)):
+        # Codex does not always send SessionEnd (seen: /exit after an interrupted command), so its
+        # sessions are watched until the process exits. Claude Code's SessionEnd is reliable.
+        if rec.get("harness") != "codex":
+            return "exit"
+        if gone:
+            core.sweep_dead(cfg, host)
+            return "stopped"
+        return ""
+    if gone:
         core.sweep_dead(cfg, host)
         return "stopped"
     since = rec.get("since", 0)
@@ -213,7 +240,7 @@ def ensure(host: str, sid: str) -> None:
     util.ensure_dir(os.path.join(config.state_dir(host), "watchers"))
     env = dict(os.environ, AGENTHUB_HOST=host)
     try:
-        logf = open(os.path.join(config.state_dir(host), "agenthub.log"), "a")
+        logf = publish.open_log(host)
         p = subprocess.Popen([sys.executable, "-I", publish.ENTRY, "watch", sid], stdin=subprocess.DEVNULL,
                              stdout=logf, stderr=logf, env=env, start_new_session=True, close_fds=True, cwd="/")
         logf.close()

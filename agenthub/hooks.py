@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 import os
 import signal
 import subprocess
@@ -22,6 +23,7 @@ MAX_INPUT = 1 << 20
 SETTINGS_TIMEOUT = {"SessionStart": 3, "UserPromptSubmit": 3, "Stop": 3, "StopFailure": 3, "SessionEnd": 10}
 ASYNC_TIMEOUT = 10
 INTERNAL_BUDGET = {"SessionEnd": 5.0}
+CODEX_SESSIONEND_BUDGET = 2.5  # Codex caps SessionEnd hooks at 3 s (docs)
 DEFAULT_BUDGET = 1.5
 
 
@@ -46,11 +48,11 @@ def _read_input() -> dict:
         return {}
 
 
-def harness_pid() -> int:
-    """Pid of the Claude Code process: CLAUDE_PID if set, else the nearest 'claude' ancestor."""
-    v = os.environ.get("CLAUDE_PID", "")
-    if v.isdigit() and util.pid_alive(int(v)):
-        return int(v)
+HARNESS_COMMS = {"claude-code": ("claude", "node", "claude-code"), "codex": ("codex",)}
+
+
+def _ancestor(names: tuple) -> tuple:
+    """(pid, args) of the nearest ancestor whose command name is in ``names``; (parent, '') if none."""
     pid = os.getppid()
     for _ in range(6):
         try:
@@ -61,12 +63,26 @@ def harness_pid() -> int:
         if not out:
             break
         ppid, comm = out.split(None, 1) if " " in out else (out, "")
-        if os.path.basename(comm.strip()) in ("claude", "node", "claude-code"):
-            return pid
+        if os.path.basename(comm.strip()) in names:
+            try:
+                args = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, timeout=0.3).stdout.decode().strip()
+            except (OSError, subprocess.SubprocessError):
+                args = ""
+            return pid, args
         if not ppid.isdigit() or int(ppid) <= 1:
             break
         pid = int(ppid)
-    return os.getppid()
+    return os.getppid(), ""
+
+
+def harness_pid(harness: str = "claude-code") -> int:
+    """Pid of the harness process: CLAUDE_PID if set (Claude Code), else the nearest matching ancestor."""
+    if harness == "claude-code":
+        v = os.environ.get("CLAUDE_PID", "")
+        if v.isdigit() and util.pid_alive(int(v)):
+            return int(v)
+    return _ancestor(HARNESS_COMMS[harness])[0]
 
 
 def is_registrable_claude(d: dict) -> tuple:
@@ -76,6 +92,18 @@ def is_registrable_claude(d: dict) -> tuple:
     ep = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "")
     if ep.startswith("sdk"):  # `claude -p` reports sdk-cli; Agent SDK sdk-ts / sdk-py. VERIFY in session.
         return False, "non-interactive (%s)" % ep
+    return True, ""
+
+
+def is_registrable_codex(d: dict) -> tuple:
+    """(ok, reason). `codex exec` (alias `e`) is non-interactive; verified: the hook's parent is the
+    codex process and its arguments show the subcommand."""
+    if d.get("agent_id"):
+        return False, "subagent %s" % d.get("agent_type", "")
+    _, args = _ancestor(HARNESS_COMMS["codex"])
+    words = args.split()
+    if len(words) > 1 and words[1] in ("exec", "e", "review"):
+        return False, "non-interactive (codex %s)" % words[1]
     return True, ""
 
 
@@ -129,7 +157,23 @@ def _set_waiting(cfg: dict, host: str, sid: str, rec: dict) -> None:
 
 
 def claude_code(event: str, d: dict) -> str:
-    """Handle one Claude Code hook event. Returns text for stdout (added to context where supported)."""
+    return handle("claude-code", event, d)
+
+
+def codex(event: str, d: dict) -> str:
+    """Codex 0.16x hooks (verified: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop,
+    SessionEnd; payload as Claude Code's plus turn_id). Interrupt maps to idle."""
+    if event == "Interrupt":
+        event = "Stop"
+    return handle("codex", event, d)
+
+
+def registrable(harness: str, d: dict) -> tuple:
+    return is_registrable_codex(d) if harness == "codex" else is_registrable_claude(d)
+
+
+def handle(harness: str, event: str, d: dict) -> str:
+    """Handle one hook event. Returns text for stdout (added to the model's context where supported)."""
     cfg = config.load()
     host = config.host_name(cfg)
     sid = d.get("session_id", "")
@@ -138,27 +182,33 @@ def claude_code(event: str, d: dict) -> str:
     in_subagent = bool(d.get("agent_id"))
 
     if event == "SessionStart":
-        ok, why = is_registrable_claude(d)
+        ok, why = registrable(harness, d)
         if not ok:
             publish.log(host, "SessionStart %s not registered: %s" % (sid, why))
             return ""
-        agent = core.session_start(cfg, "claude-code", sid, harness_pid(), d.get("cwd") or os.getcwd(),
+        hpid = harness_pid(harness)
+        agent = core.session_start(cfg, harness, sid, hpid, d.get("cwd") or os.getcwd(),
                                    d.get("source", "startup"), transcript=_transcript(d))
-        _env_file_export(agent)
+        if harness == "claude-code":
+            _env_file_export(agent)
+        else:
+            watcher.ensure(host, sid)  # Codex: watched for its whole life (SessionEnd is not reliable)
         issues.spawn_refresh(host)
-        publish.log(host, "SessionStart %s source=%s pid=%s entrypoint=%s -> %s" % (
-            sid, d.get("source"), harness_pid(), os.environ.get("CLAUDE_CODE_ENTRYPOINT", ""), agent))
+        publish.log(host, "SessionStart %s %s source=%s pid=%s entrypoint=%s -> %s" % (
+            harness, sid, d.get("source"), hpid, os.environ.get("CLAUDE_CODE_ENTRYPOINT", ""), agent))
         return _context_message(cfg, agent)
 
     if event != "PostToolUse":
         detail = d.get("notification_type") or d.get("reason") or d.get("error") or \
             ("interrupt" if d.get("is_interrupt") else "") or d.get("tool_name") or ""
+        # Only the first line: a failed tool's `error` holds its whole output, which may hold secrets.
+        detail = (str(detail).strip().splitlines() or [""])[0][:120]
         publish.log(host, "hook %s %s %s%s" % (event, sid[:8], detail, " (subagent)" if in_subagent else ""))
     rec = sessions.load_record(host, sid)
     if rec is None:
-        if event == "UserPromptSubmit" and not in_subagent and is_registrable_claude(d)[0]:
+        if event == "UserPromptSubmit" and not in_subagent and registrable(harness, d)[0]:
             # Hooks installed mid-session: register now.
-            agent = core.session_start(cfg, "claude-code", sid, harness_pid(), d.get("cwd") or os.getcwd(), "late",
+            agent = core.session_start(cfg, harness, sid, harness_pid(harness), d.get("cwd") or os.getcwd(), "late",
                                        transcript=_transcript(d))
             watcher.ensure(host, sid)
             return _context_message(cfg, agent)
@@ -209,12 +259,14 @@ def claude_code(event: str, d: dict) -> str:
 def run(harness: str, event: str) -> int:
     """Entry point for `agenthub hook`. Always exits 0 and prints only context text."""
     budget = INTERNAL_BUDGET.get(event, DEFAULT_BUDGET)
+    if harness == "codex" and event == "SessionEnd":
+        budget = CODEX_SESSIONEND_BUDGET
     try:
         signal.signal(signal.SIGALRM, _on_alarm)
         signal.setitimer(signal.ITIMER_REAL, budget)
         try:
             d = _read_input()
-            out = claude_code(event, d) if harness == "claude-code" else ""
+            out = handle(harness, event, d) if harness == "claude-code" else codex(event, d) if harness == "codex" else ""
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
         if out:
@@ -342,4 +394,118 @@ def install_claude(dry_run: bool) -> str:
         util.ensure_dir(os.path.dirname(path), 0o700)
         mode = os.stat(path).st_mode & 0o777 if old_text else 0o600
         util.atomic_write(path, new_text, mode)
+    return diff
+
+
+# ---------------------------------------------------------------- Codex: ~/.codex/hooks.json and rules
+
+CODEX_EVENTS = [
+    # (event, async, timeout). Verified with codex 0.162: these names load, `async` is accepted.
+    ("SessionStart", False, 3),
+    ("UserPromptSubmit", False, 3),
+    ("PostToolUse", True, 10),
+    ("PermissionRequest", True, 10),
+    ("Stop", False, 3),
+    ("Interrupt", False, 3),
+    ("SessionEnd", False, 3),  # Codex caps SessionEnd at 3 s
+]
+CODEX_TAG = " hook codex "
+
+# Codex runs the model's commands in a sandbox (no network, no writes outside the workspace).
+# "allow" rules run a matching command outside the sandbox without a prompt (Codex rules docs;
+# verified with codex 0.162). Agent commands only; human-only commands are absent.
+CODEX_RULES_HEADER = "# agenthub: written by `agenthub hooks install codex`; replaced on every install.\n"
+
+
+def codex_home() -> str:
+    return os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
+
+
+def codex_hook_entries(cmd: str) -> dict:
+    hooks = {}
+    for event, is_async, timeout in CODEX_EVENTS:
+        h = {"type": "command", "command": "%s hook codex %s" % (cmd, event), "timeout": timeout}
+        if is_async:
+            h["async"] = True
+        hooks[event] = [{"hooks": [h]}]
+    return hooks
+
+
+def codex_rules_text() -> str:
+    lines = [CODEX_RULES_HEADER]
+    for c in AGENT_COMMANDS:
+        lines.append('prefix_rule(pattern = ["agenthub", "%s"], decision = "allow")\n' % c)
+    return "".join(lines)
+
+
+def _merge_hooks(hooks, entries: dict, tag: str) -> dict:
+    """Replace earlier agenthub entries (recognised by ``tag`` in the command); keep everything else."""
+    hooks = json.loads(json.dumps(hooks)) if isinstance(hooks, dict) else {}
+    for event in list(hooks):
+        groups = []
+        for g in hooks[event] if isinstance(hooks[event], list) else []:
+            if not isinstance(g, dict):
+                groups.append(g)
+                continue
+            hs = [h for h in g.get("hooks", []) if not (isinstance(h, dict) and tag in h.get("command", ""))]
+            if hs:
+                groups.append(dict(g, hooks=hs))
+        if groups:
+            hooks[event] = groups
+        else:
+            del hooks[event]
+    for event, groups in entries.items():
+        hooks.setdefault(event, []).extend(groups)
+    return hooks
+
+
+def merge_codex_hooks(doc: dict, cmd: str) -> dict:
+    out = json.loads(json.dumps(doc)) if isinstance(doc, dict) else {}
+    out["hooks"] = _merge_hooks(out.get("hooks"), codex_hook_entries(cmd), CODEX_TAG)
+    return out
+
+
+def _write_with_backup(path: str, old_text: str, new_text: str, dry_run: bool) -> str:
+    import difflib
+    import shutil
+    import time
+    diff = "".join(difflib.unified_diff(old_text.splitlines(True), new_text.splitlines(True), path, path + " (new)"))
+    if not dry_run and new_text != old_text:
+        if old_text:
+            backup = "%s.agenthub-backup-%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
+            shutil.copy2(path, backup)
+            diff += "\n(backup: %s)\n" % backup
+        util.ensure_dir(os.path.dirname(path), 0o700)
+        mode = os.stat(path).st_mode & 0o777 if old_text else 0o600
+        util.atomic_write(path, new_text, mode)
+    return diff
+
+
+def _read_text(path: str) -> str:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+
+
+def install_codex(dry_run: bool) -> str:
+    """Merge hooks into $CODEX_HOME/hooks.json and write $CODEX_HOME/rules/agenthub.rules."""
+    home = codex_home()
+    hpath = os.path.join(home, "hooks.json")
+    old = _read_text(hpath)
+    doc = json.loads(old) if old.strip() else {}
+    if not isinstance(doc, dict):
+        raise core.CommandError("%s is not a JSON object; not touching it" % hpath)
+    toml = _read_text(os.path.join(home, "config.toml"))
+    if re.search(r"^\s*\[\[?hooks[.\]]", toml, re.M):
+        raise core.CommandError("%s/config.toml defines [hooks] inline; Codex warns when one layer uses both "
+                                "formats. Move them to hooks.json first." % home)
+    new = json.dumps(merge_codex_hooks(doc, publish.self_command()), indent=2, ensure_ascii=False) + "\n"
+    diff = _write_with_backup(hpath, old, new, dry_run)
+    rpath = os.path.join(home, "rules", "agenthub.rules")
+    diff += _write_with_backup(rpath, _read_text(rpath), codex_rules_text(), dry_run)
+    if not dry_run:
+        diff += ("\nCodex asks you to trust new or changed hooks: start `codex` and run /hooks once to trust "
+                 "the agenthub hooks; they are skipped until then. Restart Codex to load the rules.\n")
     return diff

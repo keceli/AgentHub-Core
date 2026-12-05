@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sys
 import re
 import subprocess
 
@@ -162,6 +163,8 @@ def sweep_dead(cfg: dict, host: str) -> list:
         agent = rec["agent"]
         state = "done" if rec.get("state") == "done" else "stopped"
         rec.update({"ended": True, "state": state, "since": now})
+        publish.log(host, "swept %s (%s): pid %s gone; caller: %s" % (
+            rec.get("agent"), rec.get("session_id", "")[:8], rec.get("pid"), " ".join(sys.argv[1:3])[:40]))
         sessions.save_record(host, rec)
         sessions.release_claim(host, agent, rec["session_id"])
         if agent in live_agents:

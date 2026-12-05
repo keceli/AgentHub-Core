@@ -20,7 +20,9 @@ from .lock import Lock
 BEAT_STALE_REMOTE = 24 * 3600  # a claim from another node is presumed dead after this much silence
 SESSION_ENV_VARS = (
     "CLAUDE_CODE_SESSION_ID",  # verified: set by Claude Code for its shell tool
-    # Codex / OpenCode equivalents: to be verified in step 6.
+    "CODEX_SESSION_ID",  # verified (codex 0.162): equals the hooks' session_id
+    "CODEX_THREAD_ID",  # verified (codex 0.162): same value
+    # OpenCode: to be verified.
 )
 _SID_SAFE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 

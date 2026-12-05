@@ -52,7 +52,8 @@ class Env(unittest.TestCase):
             "AGENTHUB_HOST": "alpha",
         })
         for v in ("AGENTHUB_NAME", "TMUX", "TMUX_PANE", "PBS_JOBID", "SLURM_JOB_ID", "PBS_O_HOST",
-                  "SLURM_SUBMIT_HOST", "GH_TOKEN", "GITHUB_TOKEN") + util.AGENT_ENV_MARKERS:
+                  "SLURM_SUBMIT_HOST", "GH_TOKEN", "GITHUB_TOKEN", "CODEX_HOME", "CLAUDE_CONFIG_DIR",
+                  "CODEX_SANDBOX_NETWORK_DISABLED", "CLAUDE_PID", "CLAUDE_ENV_FILE") + util.AGENT_ENV_MARKERS:
             os.environ.pop(v, None)
         open(os.environ["GIT_CONFIG_GLOBAL"], "w").close()
         self.remote = os.path.join(self.tmp, "remote.git")

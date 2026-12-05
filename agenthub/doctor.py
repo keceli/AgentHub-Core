@@ -133,6 +133,30 @@ def _hooks(r: Report) -> None:
         "present" if not lack else "%d missing (agents get a prompt for each command)" % len(lack)))
 
 
+def _codex(r: Report) -> None:
+    from . import hooks
+    home = hooks.codex_home()
+    if not (shutil.which("codex") or os.path.isdir(home)):
+        return
+    try:
+        with open(os.path.join(home, "hooks.json"), encoding="utf-8") as f:
+            have = json.dumps(json.load(f).get("hooks") or {})
+    except (OSError, ValueError, AttributeError):
+        have = ""
+    want = hooks.codex_hook_entries(publish.self_command())
+    missing = [ev for ev, g in want.items() if g[0]["hooks"][0]["command"] not in have]
+    r.add(WARN if missing else OK, "Codex hooks: %s" % (
+        "missing or outdated for %s; run `agenthub hooks install codex`" % ", ".join(missing) if missing
+        else "all %d installed (trust them once with /hooks in codex)" % len(want)))
+    try:
+        with open(os.path.join(home, "rules", "agenthub.rules"), encoding="utf-8") as f:
+            ok = f.read() == hooks.codex_rules_text()
+    except OSError:
+        ok = False
+    r.add(OK if ok else WARN, "Codex rules for agent commands: %s" % (
+        "present" if ok else "missing or outdated (agenthub commands fail inside the Codex sandbox)"))
+
+
 def _human_credentials(cfg: dict, r: Report) -> None:
     """Design 5.5: anything posted with the human's account counts as [human]. Warn when an agent on
     this machine could post as the human."""
@@ -221,6 +245,7 @@ def run(cfg: dict) -> Report:
     _clone(cfg, host, r)
     _queue(host, r)
     _hooks(r)
+    _codex(r)
     _human_credentials(cfg, r)
     opts = ["%s=%s" % (o, "on" if config.option(cfg, host, o) else "off") for o in sorted(config.OPTIONS)]
     r.add(OK, "options: %s" % ", ".join(opts))
