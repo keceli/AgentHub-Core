@@ -14,7 +14,7 @@ import subprocess
 import sys
 import traceback
 
-from . import config, core, publish, sessions, util, watcher
+from . import config, core, issues, publish, sessions, util, watcher
 
 MAX_INPUT = 1 << 20
 
@@ -86,6 +86,10 @@ def _context_message(cfg: dict, agent: str) -> str:
         '  agenthub status "one line"   at milestones',
         '  agenthub save <file>         to keep a small artifact (< 1 MB)',
         '  agenthub done "one line"     when the task is finished',
+        '  agenthub ask "question" --wait   when only the human can unblock you (instead of stopping)',
+        '  agenthub tell <host/project|all> "message"   (prefer one agent over all)',
+        '  agenthub reply <#> "message" [--close]   agenthub read <#>   agenthub inbox',
+        "Messages from the hub arrive at the start of your turns. " + issues.TRUST_NOTE,
         "Never put secrets in status lines, messages or artifacts.",
     ]
     exp = cfg.get("token_expires", "")
@@ -141,6 +145,7 @@ def claude_code(event: str, d: dict) -> str:
         agent = core.session_start(cfg, "claude-code", sid, harness_pid(), d.get("cwd") or os.getcwd(),
                                    d.get("source", "startup"), transcript=_transcript(d))
         _env_file_export(agent)
+        issues.spawn_refresh(host)
         publish.log(host, "SessionStart %s source=%s pid=%s entrypoint=%s -> %s" % (
             sid, d.get("source"), harness_pid(), os.environ.get("CLAUDE_CODE_ENTRYPOINT", ""), agent))
         return _context_message(cfg, agent)
@@ -163,10 +168,13 @@ def claude_code(event: str, d: dict) -> str:
         sessions.save_record(host, rec)
 
     if event == "UserPromptSubmit":
-        if not in_subagent:
-            core.set_state(cfg, sid, "active")
-            watcher.ensure(host, sid)
-        return ""  # step 3: deliver inbox items from the cache here
+        if in_subagent:
+            return ""
+        core.set_state(cfg, sid, "active")
+        watcher.ensure(host, sid)
+        text = issues.deliver(host, rec["agent"])  # from the cache: no network here
+        issues.spawn_refresh(host)  # so new mail is ready for the next turn
+        return text
     if event in ("PostToolUse", "PostToolUseFailure"):
         core.heartbeat(cfg, sid)
         if event == "PostToolUseFailure" and d.get("is_interrupt") and not in_subagent:

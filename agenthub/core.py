@@ -132,6 +132,9 @@ def set_state(cfg: dict, session_id: str, state: str, keep_done: bool = False,
         return rec["agent"]
     rec["state"] = state
     rec["since"] = util.now_ts()
+    if state != "waiting":
+        rec.pop("waiting_for", None)
+        rec.pop("children_at_wait", None)
     rec.update(extra or {})
     sessions.save_record(host, rec)
     publish.enqueue(host, {"agent": rec["agent"], "kind": "set", "fields": {"state": state}})

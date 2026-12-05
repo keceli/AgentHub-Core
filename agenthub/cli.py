@@ -11,10 +11,16 @@ from .lock import Lock
 
 MODEL_HELP = """model commands:
   status "one line"     record a milestone
+  ask "question" [--wait]   ask the human; --wait waits up to 9 minutes
+  wait <#>              keep waiting for an answer
+  tell <agent|all> "message"
+  reply <#> "message" [--close]
+  read <#>              show a full thread
   save <file>           keep a small artifact in my folder
   done "one line"       the task is finished
 human commands:
   ls [--all]            what runs where
+  inbox [--agent A] [--peek]
   hooks install claude-code [--dry-run]
 internal:
   hook, watch, publish, session-start, session-end, git-credential
@@ -138,6 +144,61 @@ def cmd_git_credential(a):
     return 0
 
 
+def cmd_ask(a):
+    from . import issues
+    cfg = _cfg()
+    agent, rec, issue = issues.ask(cfg, " ".join(a.text))
+    _say(agent, "asked the human: #%d %s" % (issue["number"], issue.get("html_url", "")))
+    sys.stdout.flush()
+    if a.wait:
+        return issues.wait(cfg, issue["number"], agent, rec)
+
+
+def cmd_wait(a):
+    from . import issues
+    cfg = _cfg()
+    agent, rec = sessions.resolve(cfg)
+    _say(agent, "waiting for an answer on #%d (up to %d min)" % (a.number, issues.ASK_WAIT_MAX // 60))
+    sys.stdout.flush()
+    return issues.wait(cfg, a.number, agent, rec)
+
+
+def cmd_tell(a):
+    from . import issues
+    agent, issue = issues.tell(_cfg(), a.target, " ".join(a.text))
+    _say(agent, "told %s: #%d" % (a.target, issue["number"]))
+
+
+def cmd_reply(a):
+    from . import issues
+    agent, _ = issues.reply(_cfg(), a.number, " ".join(a.text), a.close)
+    _say(agent, "replied on #%d%s" % (a.number, " and closed it" if a.close else ""))
+
+
+def cmd_read(a):
+    from . import issues
+    print(issues.read(_cfg(), a.number))
+
+
+def cmd_inbox(a):
+    from . import issues
+    agent, items, r = issues.inbox(_cfg(), a.agent, a.peek)
+    _say(agent, "%d new item%s%s" % (len(items), "" if len(items) == 1 else "s",
+                                    "" if r in ("ok", "recent") else " (refresh: %s)" % r))
+    for it in items:
+        print(issues.format_item(it))
+    if items:
+        print(issues.TRUST_NOTE)
+
+
+def cmd_refresh(a):
+    from . import issues
+    cfg = _cfg()
+    r = issues.refresh(cfg, config.host_name(cfg), force=not a.quiet)
+    if not a.quiet:
+        print("refresh: %s" % r)
+
+
 def cmd_watch(a):
     from . import watcher
     return watcher.run(a.session_id)
@@ -180,6 +241,32 @@ def build_parser():
     s.add_argument("file")
     s.add_argument("--name")
     s.set_defaults(fn=cmd_save)
+    s = sub.add_parser("ask", help="ask the human (opens an issue assigned to them)")
+    s.add_argument("text", nargs="+")
+    s.add_argument("--wait", action="store_true", help="wait up to 9 minutes for the answer")
+    s.set_defaults(fn=cmd_ask)
+    s = sub.add_parser("wait", help="keep waiting for an answer on an issue")
+    s.add_argument("number", type=int)
+    s.set_defaults(fn=cmd_wait)
+    s = sub.add_parser("tell", help="tell another agent (or all) something")
+    s.add_argument("target")
+    s.add_argument("text", nargs="+")
+    s.set_defaults(fn=cmd_tell)
+    s = sub.add_parser("reply", help="answer in a thread")
+    s.add_argument("number", type=int)
+    s.add_argument("text", nargs="+")
+    s.add_argument("--close", action="store_true")
+    s.set_defaults(fn=cmd_reply)
+    s = sub.add_parser("read", help="show a full thread")
+    s.add_argument("number", type=int)
+    s.set_defaults(fn=cmd_read)
+    s = sub.add_parser("inbox", help="show new messages")
+    s.add_argument("--agent", help="whose inbox (default: this session's agent)")
+    s.add_argument("--peek", action="store_true", help="do not mark items as delivered")
+    s.set_defaults(fn=cmd_inbox)
+    s = sub.add_parser("refresh", help="(internal) refresh the issue cache and inboxes")
+    s.add_argument("--quiet", action="store_true")
+    s.set_defaults(fn=cmd_refresh)
     s = sub.add_parser("ls", help="what runs where")
     s.add_argument("--all", action="store_true")
     s.set_defaults(fn=cmd_ls)
@@ -228,5 +315,11 @@ def main(argv=None) -> int:
         r = a.fn(a)
         return r or 0
     except (config.ConfigError, sessions.IdentityError, core.CommandError, publish.PublishError) as e:
+        sys.stderr.write("agenthub: %s\n" % e)
+        return 1
+    except Exception as e:
+        from . import github, issues
+        if not isinstance(e, (github.APIError, issues.IssueError)):
+            raise
         sys.stderr.write("agenthub: %s\n" % e)
         return 1

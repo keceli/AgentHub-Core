@@ -26,6 +26,7 @@ import time
 from . import config, core, publish, sessions, util
 
 INTERVAL = float(os.environ.get("AGENTHUB_WATCH_INTERVAL", "5"))
+STUCK_AFTER = float(os.environ.get("AGENTHUB_STUCK_AFTER", str(30 * 60)))
 MAX_LIFETIME = 48 * 3600
 TAIL_BYTES = 256 * 1024
 INTERRUPT_PREFIX = "[Request interrupted by user"
@@ -114,9 +115,54 @@ def children(pid: int) -> dict:
 
 # ---------------------------------------------------------------- one step
 
+def _stuck_path(host: str, sid: str) -> str:
+    return sessions.beat_path(host, sid)[: -len(".beat")] + ".stuck"
+
+
+def stuck_issue(host: str, sid: str) -> int:
+    try:
+        with open(_stuck_path(host, sid)) as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def _stuck(cfg: dict, host: str, sid: str, rec: dict) -> str:
+    """Open the stuck issue after 30 minutes of waiting at a prompt; close it once the agent moves on."""
+    from . import issues  # network code: only loaded when needed
+    num = stuck_issue(host, sid)
+    state = rec.get("state") if rec and not rec.get("ended") else "stopped"
+    if num and state != "waiting":
+        try:
+            issues.close_stuck(cfg, host, rec["agent"], num, state)
+        except Exception as e:
+            publish.log(host, "watcher %s: could not close stuck #%d: %s" % (sid[:8], num, e))
+            return "retry"
+        os.unlink(_stuck_path(host, sid))
+        publish.log(host, "watcher %s: closed stuck issue #%d" % (sid[:8], num))
+        return "closed"
+    if (not num and state == "waiting" and rec.get("waiting_for") != "ask"
+            and time.time() - rec.get("since", time.time()) >= STUCK_AFTER):
+        try:
+            num = issues.open_stuck(cfg, host, rec["agent"], int(STUCK_AFTER // 60))
+        except Exception as e:
+            publish.log(host, "watcher %s: could not open stuck issue: %s" % (sid[:8], e))
+            return "retry"
+        util.atomic_write(_stuck_path(host, sid), str(num))
+        publish.log(host, "watcher %s: opened stuck issue #%d" % (sid[:8], num))
+        return "opened"
+    return ""
+
+
 def step(cfg: dict, host: str, sid: str) -> str:
-    """Look once. Returns what was done: 'exit', 'idle', 'active', 'stopped' or ''."""
+    """Look once. Returns what was done: 'exit', 'idle', 'active', 'stopped', 'stuck' or ''."""
     rec = sessions.load_record(host, sid)
+    if rec:
+        st = _stuck(cfg, host, sid, rec)
+        if st == "retry" and stuck_issue(host, sid):
+            return ""  # keep running until the stuck issue is closed
+        if st == "opened":
+            return "stuck"
     if not rec or rec.get("ended"):
         return "exit"
     state = rec.get("state")
@@ -189,7 +235,7 @@ def run(sid: str) -> int:
             except Exception as e:  # never die noisily; try again next round
                 publish.log(host, "watcher %s error: %s" % (sid[:8], e))
                 r = ""
-            if r in ("exit", "stopped"):
+            if r == "exit":
                 break
             time.sleep(INTERVAL)
     finally:
