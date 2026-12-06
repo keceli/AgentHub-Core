@@ -24,7 +24,10 @@ human commands:
   inbox [--agent A] [--peek]
   doctor                check this machine
   setup-remote <alias>  set up another machine over ssh      (refuses inside an agent session)
-  upgrade [-y] [--remote A]  update the installed copy       (refuses inside an agent session)
+  upgrade [-y] [--remote A | --all]
+                        update the installed copy here, on A, or here and on every known host
+                                                              (refuses inside an agent session)
+  remotes [--check] [--remove A]  machines set up from here, with their versions
   rotate                replace the token everywhere          (refuses inside an agent session)
   hooks install claude-code|codex|opencode [--dry-run]
 internal:
@@ -243,7 +246,16 @@ def cmd_setup_remote(a):
 
 def cmd_upgrade(a):
     from . import remote
+    if a.all:
+        if a.remote:
+            raise remote.RemoteError("use either --all or --remote ALIAS")
+        return remote.upgrade_all(_cfg(), a.source, not a.no_pull, a.yes)
     return remote.upgrade(_cfg(), a.remote, a.source, not a.no_pull, a.yes)
+
+
+def cmd_remotes(a):
+    from . import remote
+    return remote.remotes(_cfg(), a.remove, a.check)
 
 
 def cmd_rotate(a):
@@ -281,7 +293,8 @@ def cmd_hooks_install(a):
 def cmd_version(a):
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     info = util.read_json(os.path.join(here, "INSTALLED.json"), {}) or {}
-    print("agenthub %s %s" % (__version__, info.get("commit", "(not installed)")))
+    print("agenthub %s %s%s" % (__version__, info.get("commit", "(not installed)"),
+                               " (dirty: uncommitted changes)" if info.get("dirty") else ""))
     print("python %s" % sys.executable)
 
 
@@ -335,10 +348,15 @@ def build_parser():
     s.set_defaults(fn=cmd_setup_remote)
     s = sub.add_parser("upgrade", help="(human) update the installed copy here, or on --remote ALIAS")
     s.add_argument("--remote", metavar="ALIAS")
+    s.add_argument("--all", action="store_true", help="this machine, then every known host (see `agenthub remotes`)")
     s.add_argument("--from", dest="source", metavar="PATH", help="AgentHub-Core checkout (default: where it was installed from)")
     s.add_argument("--no-pull", action="store_true", help="do not git pull the checkout first")
     s.add_argument("-y", "--yes", action="store_true", help="apply hook changes without asking (they are still shown)")
     s.set_defaults(fn=cmd_upgrade)
+    s = sub.add_parser("remotes", help="list the machines set up from here (known hosts)")
+    s.add_argument("--remove", metavar="ALIAS", help="take a machine off the list (changes nothing on it)")
+    s.add_argument("--check", action="store_true", help="ask each machine over ssh which commit it runs")
+    s.set_defaults(fn=cmd_remotes)
     s = sub.add_parser("rotate", help="(human) replace the token here and on every known host")
     s.add_argument("--token-stdin", action="store_true", help="read the new token from stdin")
     s.add_argument("--expires", help="YYYY-MM-DD or never")

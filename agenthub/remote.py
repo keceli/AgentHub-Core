@@ -73,6 +73,20 @@ def _known_hosts(cfg: dict) -> list:
     return [h for h in cfg.get("known_hosts", "").split(",") if h]
 
 
+def _commit() -> str:
+    info = util.read_json(os.path.join(HERE, "INSTALLED.json"), {}) or {}
+    if not info.get("commit"):
+        return "checkout"  # running from a source checkout, not an installed copy
+    return info["commit"][:12] + ("-dirty" if info.get("dirty") else "")
+
+
+def _record_sent(alias: str) -> None:
+    """Remember which commit this machine last installed on ``alias`` (shown by `agenthub remotes`)."""
+    cfg = config.load()  # reload: an earlier step of this command may have saved the config
+    cfg["sent." + alias] = "%s %s" % (_commit(), util.iso(util.now_ts())[:10])
+    config.save(cfg)
+
+
 def _ask_yn(prompt: str, default: bool = False) -> bool:
     d = "Y/n" if default else "y/N"
     v = input("%s (%s): " % (prompt, d)).strip().lower()
@@ -135,6 +149,7 @@ def setup_remote(cfg: dict, alias: str, host: str | None, options: dict, yes: bo
         if alias not in kh:
             cfg["known_hosts"] = ",".join(kh + [alias])
             config.save(cfg)
+        _record_sent(alias)
         print("%s is set up. `agenthub rotate` on this machine will also send it a new token." % alias)
     else:
         print("setup of %s failed (exit %d); it is safe to re-run." % (alias, rc))
@@ -151,6 +166,8 @@ def upgrade(cfg: dict, remote: str | None, source: str | None, pull: bool, yes: 
         print("sending %s (commit %s) to %s" % (os.path.basename(HERE), (info.get("commit") or "?")[:12], remote))
         rc = _remote_install(remote, ["--upgrade", "--no-prompt"])
         print("%s: %s" % (remote, "upgraded" if rc == 0 else "failed (exit %d)" % rc))
+        if rc == 0:
+            _record_sent(remote)
         return rc
     info = util.read_json(os.path.join(HERE, "INSTALLED.json"), {}) or {}
     src = source or info.get("source", "")
@@ -168,6 +185,81 @@ def upgrade(cfg: dict, remote: str | None, source: str | None, pull: bool, yes: 
     elif yes:
         args.append("--yes")
     return subprocess.run(args).returncode
+
+
+def upgrade_all(cfg: dict, source: str | None, pull: bool, yes: bool) -> int:
+    """Upgrade this machine, then every known host with the NEW installed copy (this process still runs
+    the old one, so each remote upgrade goes through the freshly installed wrapper)."""
+    util.require_human("agenthub upgrade")
+    rc = upgrade(cfg, None, source, pull, yes)
+    if rc != 0:
+        print("this machine: failed (exit %d); remote machines not touched" % rc)
+        return rc
+    from . import publish
+    results = [("this machine", "upgraded")]
+    for alias in _known_hosts(cfg):
+        print()
+        r = subprocess.run([publish.wrapper_path(), "upgrade", "--remote", alias]).returncode
+        results.append((alias, "upgraded" if r == 0 else "FAILED (exit %d)" % r))
+    print()
+    print("Summary:")
+    for name, what in results:
+        print("  %-16s %s" % (name, what))
+    if len(results) == 1:
+        print("  (no known hosts: machines set up from here with `agenthub setup-remote` are added)")
+    return 0 if all(w == "upgraded" for _, w in results) else 1
+
+
+def remotes(cfg: dict, remove: str | None, check: bool = False) -> int:
+    """List the known hosts (set up from this machine) with the commit each was last sent; --check asks each
+    machine over ssh what it runs; --remove takes one off the list."""
+    kh = _known_hosts(cfg)
+    if remove:
+        if remove not in kh:
+            raise RemoteError("%s is not a known host (see `agenthub remotes`)" % remove)
+        util.require_human("agenthub remotes --remove")
+        cfg["known_hosts"] = ",".join(h for h in kh if h != remove)
+        cfg.pop("sent." + remove, None)
+        config.save(cfg)
+        print("%s removed; upgrade --all and rotate skip it now (nothing was changed on %s)" % (remove, remove))
+        return 0
+    c = _commit()
+    print("This machine runs %s." % ("a checkout (not installed)" if c == "checkout" else c))
+    if not kh:
+        print("No known hosts. Machines set up from here with `agenthub setup-remote <alias>` are added.")
+        return 0
+    print()
+    print("Known hosts (set up from this machine; reached by `upgrade --all` and `rotate`):")
+    w = max([len(h) for h in kh] + [4])
+    print(("  %-*s  %-25s" % (w, "host", "last sent (commit, date)") + ("  running now" if check else "")).rstrip())
+    rc = 0
+    for h in kh:
+        sent = cfg.get("sent." + h, "") or "-"
+        line = "  %-*s  %-25s" % (w, h, sent)
+        if check:
+            now = _remote_version(h)
+            rc = rc or (0 if now else 1)
+            line += "  " + (now or "unreachable")
+        print(line.rstrip())
+    if not check:
+        print()
+        print("`agenthub remotes --check` asks each machine what it runs (one ssh connection each).")
+    return rc
+
+
+def _remote_version(alias: str) -> str:
+    """The commit `agenthub version` reports on ``alias``, or '' if it cannot be reached."""
+    try:
+        p = subprocess.run(_ssh() + ["-T", "-o", "ConnectTimeout=15", _check_alias(alias),
+                                     '"$HOME/.local/bin/agenthub" version'],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    for line in p.stdout.decode("utf-8", "replace").splitlines():
+        parts = line.split()
+        if p.returncode == 0 and len(parts) >= 3 and parts[0] == "agenthub":
+            return parts[2][:12] + ("-dirty" if "dirty" in line else "")
+    return ""
 
 
 # ---------------------------------------------------------------- rotate

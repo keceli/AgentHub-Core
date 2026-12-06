@@ -205,6 +205,53 @@ class UpgradeRotateTest(RemoteEnv):
         self.assertNotIn("newtoken", open(self.ssh_log).read())
 
 
+class UpgradeAllTest(RemoteEnv):
+    def test_upgrade_all_and_remotes(self):
+        env = dict(os.environ)
+        env.pop("AGENTHUB_HOST")
+        env["PATH"] = os.path.join(os.environ["HOME"], ".local", "bin") + os.pathsep + env["PATH"]
+        p = subprocess.run([os.path.join(ROOT, "install"), "--no-prompt", "--no-hooks"], env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(p.returncode, 0, p.stdout.decode())
+        self.assertIn("No known hosts", self.cli("remotes").stdout.decode())
+        self.assertEqual(self.cli("setup-remote", "lab1", "-y").returncode, 0)
+        cfg = config.load()
+        cfg["known_hosts"] += ",ghost"  # listed but never set up: its upgrade fails
+        config.save(cfg)
+        out = self.cli("remotes").stdout.decode()
+        self.assertRegex(out, r"\n  lab1 .*\n  ghost ")
+        calls = len(self.ssh_calls())
+        wrapper = os.path.join(os.environ["HOME"], ".local", "bin", "agenthub")
+        p = subprocess.run([wrapper, "upgrade", "--all", "--no-pull"], env=env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+        out = p.stdout.decode()
+        self.assertEqual(p.returncode, 1, out)
+        self.assertIn("  this machine     upgraded", out)
+        self.assertIn("  lab1             upgraded", out)
+        self.assertIn("  ghost            FAILED", out)
+        self.assertEqual(len(self.ssh_calls()), calls + 2, "one connection per known host")
+        # remotes: the commit last sent (recorded, no ssh) and, with --check, what each machine runs.
+        commit = util.read_json(os.path.join(config.data_dir(), sorted(
+            d for d in os.listdir(config.data_dir()) if d.startswith("0."))[-1], "INSTALLED.json"))["commit"][:12]
+        p = subprocess.run([wrapper, "remotes"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = p.stdout.decode()
+        self.assertIn("This machine runs %s" % commit, out)
+        self.assertRegex(out, r"\n  lab1   %s(-dirty)? \d{4}-\d\d-\d\d" % commit)
+        self.assertRegex(out, r"\n  ghost  -\n")
+        calls = len(self.ssh_calls())
+        p = subprocess.run([wrapper, "remotes", "--check"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = p.stdout.decode()
+        self.assertEqual(p.returncode, 1, out)
+        self.assertRegex(out, r"lab1 .* %s" % commit)
+        self.assertRegex(out, r"ghost .* unreachable")
+        self.assertEqual(len(self.ssh_calls()), calls + 2)
+        p = self.cli("remotes", "--remove", "ghost")
+        self.assertEqual(p.returncode, 0, p.stdout.decode())
+        self.assertEqual(config.load()["known_hosts"], "lab1")
+        self.assertNotEqual(self.cli("remotes", "--remove", "ghost").returncode, 0)
+        self.assertNotEqual(self.cli("upgrade", "--all", "--remote", "lab1").returncode, 0)
+
+
 class LocalUpgradeTest(Env):
     def test_upgrade_reinstalls_from_source_and_prunes_old_copies(self):
         env = dict(os.environ)

@@ -429,6 +429,11 @@ account names, API URL) are sent and merged into the remote config, so a `$HOME`
 machines keeps each machine's own host name, alias and options. The code and that config travel as one
 tar stream on stdin into a fresh `mktemp -d` under `~/.local/share/agenthub` (umask 077).
 
+**`agenthub upgrade --all`** (added after v0) upgrades this machine, then each known host through the
+newly installed copy, and prints a summary; one failure does not stop the rest. **`agenthub remotes`**
+lists the known hosts with the commit each was last sent (recorded as `sent.<alias>` in the config;
+`--check` asks each over ssh) (`--remove` takes one off the list).
+
 **`agenthub rotate`:** takes a new token, updates the local config, and re-sends the config to all
 known hosts. `doctor` reports days until expiry. As built: the new token is checked against the API before
 anything is written, and each known host gets it through `agenthub config-merge` on stdin (one ssh

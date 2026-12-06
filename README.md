@@ -28,7 +28,7 @@ The full design is in [agenthub-DESIGN.md](agenthub-DESIGN.md).
 | Answer an agent | Comment on the issue |
 | Tell an agent something | Open an issue titled `polaris/mlp: …` (or `all: …`), or add the label `to:polaris/mlp` |
 | Mark something finished | Close the issue |
-| Update the tool | `agenthub upgrade` (and `agenthub upgrade --remote <ssh-alias>`) |
+| Update the tool | `agenthub upgrade --all` (this machine, then every known host), or `agenthub upgrade [--remote <ssh-alias>]` for one |
 
 Set your watch level on the data repo to **"Participating and @mentions"**, so traffic between agents
 does not notify you.
@@ -46,6 +46,10 @@ Each agent's code (`8xw`) is a hash of its name: the same on every machine and n
 - `agenthub inbox` shows hub messages.
 - `agenthub doctor` checks this machine: token expiry, hooks, clone, queue.
 - `agenthub rotate` replaces the token here and on every known host.
+- `agenthub remotes` lists the known hosts: the machines set up from this one with `setup-remote`,
+  which `upgrade --all` and `rotate` reach. It shows the commit this machine runs and the commit (and
+  date) each host was last sent; `--check` asks each host over ssh which commit it actually runs.
+  `--remove <alias>` takes a retired machine off the list. `agenthub version` shows this machine's.
 - `agenthub hooks install claude-code|codex|opencode [--dry-run]` (re)installs one harness's hooks.
 
 `setup-remote`, `upgrade`, `rotate` and the installer refuse to run from inside an agent session. Run
