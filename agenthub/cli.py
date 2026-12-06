@@ -393,7 +393,7 @@ def build_parser():
 CODEX_SANDBOX_MSG = (
     "agenthub: blocked by the Codex sandbox (%s).\n"
     "Run agenthub as a command of its own, starting with `agenthub` (not after cd, &&, ;, | or a path), so\n"
-    "the agenthub rule in ~/.codex/rules lets it run outside the sandbox. If it still fails, the rules are not\n"
+    "the AgentHub rule in ~/.codex/rules lets it run outside the sandbox. If it still fails, the rules are not\n"
     "installed: ask the user to run `agenthub hooks install codex` and restart Codex.\n")
 
 

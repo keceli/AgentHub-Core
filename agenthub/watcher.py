@@ -118,7 +118,7 @@ def transcript_signal(path: str, since: float) -> str:
 
 
 def children(pid: int) -> dict:
-    """{child pid: command} of a process, without agenthub's own hook processes."""
+    """{child pid: command} of a process, without AgentHub's own hook processes."""
     try:
         out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,command="], stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, timeout=2).stdout.decode("utf-8", "replace")

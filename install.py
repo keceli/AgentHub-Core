@@ -1,10 +1,10 @@
-"""agenthub installer (run through ./install). Standard library only.
+"""AgentHub installer (run through ./install). Standard library only.
 
 1. Copy the code to ~/.local/share/agenthub/<version>/ (read-only) and record the commit.
 2. Write ~/.local/bin/agenthub, a wrapper that runs that copy with a fixed interpreter, and the
    short alias ~/.local/bin/ahub (a symlink to it) unless something else already has that name.
 3. Write the config (token asked once, hidden input), with this machine's host name.
-4. Clone the data repo with agenthub's own credential helper (by running the installed copy).
+4. Clone the data repo with AgentHub's own credential helper (by running the installed copy).
 """
 from __future__ import annotations
 
@@ -114,7 +114,7 @@ def check_no_shadow(wp: str) -> None:
     found = shutil.which("agenthub")
     for p in filter(None, {found, wp}):
         if os.path.exists(p) and not _is_ours(p):
-            die("%s exists and is not agenthub's wrapper; refusing to shadow it" % p)
+            die("%s exists and is not AgentHub's wrapper; refusing to shadow it" % p)
 
 
 def _is_ours(path: str) -> bool:
@@ -166,7 +166,7 @@ def link_alias(wp: str) -> str:
     if os.path.islink(lp) and os.readlink(lp) == wp:
         return "alias %s -> %s" % (lp, wp)
     if os.path.lexists(lp):
-        return "alias: %s exists and is not agenthub's link; left alone (use `agenthub`)" % lp
+        return "alias: %s exists and is not AgentHub's link; left alone (use `agenthub`)" % lp
     other = shutil.which(ALIAS)
     try:
         os.symlink(wp, lp)

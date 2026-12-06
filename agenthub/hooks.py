@@ -275,7 +275,7 @@ def is_registrable_opencode(d: dict) -> tuple:
 
 def _context_message(cfg: dict, agent: str) -> str:
     lines = [
-        "agenthub: this session is registered as agent %s (see REGISTRY.md in the data repo)." % agent,
+        "AgentHub: this session is registered as agent %s (see REGISTRY.md in the data repo)." % agent,
         "Run these from your shell tool:",
         '  agenthub status "one line"   at milestones',
         '  agenthub save <file>         to keep a small artifact (< 1 MB)',
@@ -290,9 +290,9 @@ def _context_message(cfg: dict, agent: str) -> str:
     try:
         days = (datetime.date.fromisoformat(exp) - datetime.date.today()).days
         if days < 0:
-            lines.append("WARNING: the agenthub token expired on %s; tell the user to run `agenthub rotate`." % exp)
+            lines.append("WARNING: the AgentHub token expired on %s; tell the user to run `agenthub rotate`." % exp)
         elif days <= 14:
-            lines.append("WARNING: the agenthub token expires in %d days (%s); tell the user." % (days, exp))
+            lines.append("WARNING: the AgentHub token expires in %d days (%s); tell the user." % (days, exp))
     except ValueError:
         pass
     host = config.host_name(cfg)
@@ -339,7 +339,7 @@ OPENCODE_HOOK_EVENTS = ("UserPromptSubmit", "PostToolUse", "PermissionRequest", 
 
 
 def opencode(event: str, d: dict) -> str:
-    """Events from the agenthub plugin for OpenCode 2 (see opencode.py; the plugin maps OpenCode's
+    """Events from the AgentHub plugin for OpenCode 2 (see opencode.py; the plugin maps OpenCode's
     events to these names). UserPromptSubmit answers JSON: {"system": the registration notice, added
     to every model request; "prompt": hub messages, appended to the user's prompt}."""
     if event not in OPENCODE_HOOK_EVENTS:
@@ -569,7 +569,7 @@ ALLOW_RULES = ["Bash(agenthub %s *)" % c for c in AGENT_COMMANDS]
 
 
 def merge_claude_settings(settings: dict, cmd: str) -> dict:
-    """Return a copy of settings with agenthub's hooks replaced/added, its allow rules added,
+    """Return a copy of settings with AgentHub's hooks replaced/added, its allow rules added,
     and everything else kept."""
     out = json.loads(json.dumps(settings))
     perms = out.get("permissions")
@@ -584,7 +584,7 @@ def merge_claude_settings(settings: dict, cmd: str) -> dict:
     hooks = out.get("hooks")
     if not isinstance(hooks, dict):
         hooks = {}
-    # Remove earlier agenthub entries.
+    # Remove earlier AgentHub entries.
     for event in list(hooks):
         groups = []
         for g in hooks[event] if isinstance(hooks[event], list) else []:
@@ -680,7 +680,7 @@ def codex_rules_text() -> str:
 
 
 def _merge_hooks(hooks, entries: dict, tag: str) -> dict:
-    """Replace earlier agenthub entries (recognised by ``tag`` in the command); keep everything else."""
+    """Replace earlier AgentHub entries (recognised by ``tag`` in the command); keep everything else."""
     hooks = json.loads(json.dumps(hooks)) if isinstance(hooks, dict) else {}
     for event in list(hooks):
         groups = []
@@ -749,5 +749,5 @@ def install_codex(dry_run: bool) -> str:
     diff += _write_with_backup(rpath, _read_text(rpath), codex_rules_text(), dry_run)
     if not dry_run:
         diff += ("\nCodex asks you to trust new or changed hooks: start `codex` and run /hooks once to trust "
-                 "the agenthub hooks; they are skipped until then. Restart Codex to load the rules.\n")
+                 "the AgentHub hooks; they are skipped until then. Restart Codex to load the rules.\n")
     return diff

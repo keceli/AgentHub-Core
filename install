@@ -1,5 +1,5 @@
 #!/bin/sh
-# agenthub installer. Finds a Python >= 3.8, then runs install.py with it (isolated mode, -I,
+# AgentHub installer. Finds a Python >= 3.8, then runs install.py with it (isolated mode, -I,
 # so PYTHONPATH and user site-packages cannot change what runs).
 # Usage: ./install [-y] [--host NAME] [--ssh-alias ALIAS] [--no-prompt] [--data-repo URL]
 set -eu

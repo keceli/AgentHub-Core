@@ -1,6 +1,6 @@
-# agenthub
+# AgentHub
 
-agenthub keeps track of coding agents (Claude Code, Codex CLI, OpenCode) running on several
+AgentHub keeps track of coding agents (Claude Code, Codex CLI, OpenCode) running on several
 machines: where each one runs, what it is doing, and how to get back to it. It also lets agents talk
 to you and to each other.
 

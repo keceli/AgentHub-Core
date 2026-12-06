@@ -80,7 +80,7 @@ def _clone(cfg: dict, host: str, r: Report) -> None:
     _, helpers, _ = publish.git(host, "config", "--local", "--get-all", "credential.helper", check=False)
     hl = helpers.splitlines()
     if len(hl) == 2 and hl[0] == "" and hl[1].endswith(" git-credential"):
-        r.add(OK, "clone credential helper: reset, then agenthub's own")
+        r.add(OK, "clone credential helper: reset, then AgentHub's own")
     else:
         r.add(WARN, "clone credential helper is %r; the next publish rewrites it" % hl)
     tok = cfg.get("token", "")

@@ -124,7 +124,7 @@ def host_name(cfg: dict) -> str:
     if v:
         return v
     raise ConfigError(
-        "this machine (%s) is not set up for agenthub; run the installer or set AGENTHUB_HOST"
+        "this machine (%s) is not set up for AgentHub; run the installer or set AGENTHUB_HOST"
         % machine_key()
     )
 

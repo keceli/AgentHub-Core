@@ -1,7 +1,7 @@
 """OpenCode 2 integration: a plugin file in OpenCode's global plugin folder (design 7).
 
 OpenCode 2 runs plugins inside its background service (`opencode serve --service`), shared by all
-windows, and has no command hooks. The plugin below forwards the events agenthub needs to
+windows, and has no command hooks. The plugin below forwards the events AgentHub needs to
 `agenthub hook opencode <event>` (event JSON on stdin), the same entry point as the other harnesses.
 Everything it relies on was verified with OpenCode 2.0.18 and a logging probe (see the design doc):
 
@@ -22,9 +22,9 @@ import os
 from . import hooks, publish
 
 PLUGIN_FILE = "agenthub.js"
-HEADER = "// agenthub plugin for OpenCode 2: written by `agenthub hooks install opencode`; replaced on every install.\n"
+HEADER = "// AgentHub plugin for OpenCode 2: written by `agenthub hooks install opencode`; replaced on every install.\n"
 
-PLUGIN = HEADER + r'''// It tells agenthub (a local command) about this machine's OpenCode sessions: the first prompt registers
+PLUGIN = HEADER + r'''// It tells AgentHub (the local `agenthub` command) about this machine's OpenCode sessions: the first prompt registers
 // a session, then turn ends, permission prompts and deletions change its state. It also gives the
 // agent's shell OPENCODE_SESSION_ID, so `agenthub status` etc. know which session runs them. The plugin
 // itself makes no network requests; `agenthub` publishes.

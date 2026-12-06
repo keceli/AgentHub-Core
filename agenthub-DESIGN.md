@@ -1,4 +1,4 @@
-# agenthub — Design & Build Brief (v3, revised after independent review)
+# AgentHub — Design & Build Brief (v3, revised after independent review)
 
 > **For Claude Code:** this is your task spec. Read it fully, then build v0 following section 11.
 > Where it says **VERIFY**, check the installed tool's current docs or behaviour before writing code;
@@ -66,8 +66,8 @@ Murat next prompts that agent; nothing can wake a session from outside.
 Reason: every agent holds a token that can write the data repo. If code lived there, one
 prompt-injected agent could push a modified tool and get code execution on every machine.
 
-The two names are close: **AgentHubCode** is where you (Claude Code) build and commit; **AgentHub** is
-data only, and you never commit code there. The design must not depend on whether the code repo is
+The two names are close: **AgentHubCode** is where you (Claude Code) build and commit; the data repo
+`keceli-agents/AgentHub` is data only, and you never commit code there. The design must not depend on whether the code repo is
 public or private.
 
 **Installed copy.** The installer copies the code to `~/.local/share/agenthub/<version>/` and records
@@ -185,7 +185,7 @@ Model commands: section 3.2. Internal: `agenthub hook <harness> <event>`, `agent
 The human-only commands (`setup-remote`, `upgrade`, `rotate`, `config-merge`, and the installer) refuse
 to run when the environment shows an agent session (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`,
 `AGENTHUB_AGENT`, `CODEX_SESSION_ID`/`CODEX_THREAD_ID`/`CODEX_SANDBOX`, and `OPENCODE`/`OPENCODE_SESSION_ID`,
-which the agenthub OpenCode plugin sets). This is a guardrail
+which the AgentHub OpenCode plugin sets). This is a guardrail
 against an agent reinstalling or re-keying the tool by itself, not a security boundary. The installer adds
 Claude Code allow rules for the agent commands only (`Bash(agenthub <cmd> *)` for status, ask, tell,
 reply, read, save, done, wait, inbox), never `Bash(agenthub *)`.
@@ -209,7 +209,7 @@ When the model runs `agenthub` from its shell tool, resolve the session in this 
 1. `AGENTHUB_AGENT` in the environment. Hooks should set it for the session where the harness allows
    (Claude Code: `CLAUDE_ENV_FILE` at session start).
 2. A session id variable: `CLAUDE_CODE_SESSION_ID` (Claude Code), `CODEX_SESSION_ID`/`CODEX_THREAD_ID`
-   (Codex), `OPENCODE_SESSION_ID` (set by the agenthub plugin for OpenCode).
+   (Codex), `OPENCODE_SESSION_ID` (set by the AgentHub plugin for OpenCode).
 3. Exactly one live registered session on this host whose `cwd` contains the current directory.
 If the result is ambiguous, **refuse with a clear message** rather than guess. Print the resolved name
 in every command's output.
@@ -336,7 +336,7 @@ partly wrong, so read the current docs:**
     `.opencode/plugins/` in a project), `export default { id, setup(ctx) }` (`@opencode/plugin` 2.0.18).
     They run inside the background service (`opencode serve --service`) shared by all windows, once
     per project folder; a window is a client process `opencode` on a terminal.
-  - agenthub's plugin (`agenthub hooks install opencode` writes `plugins/agenthub.js`) forwards events
+  - AgentHub's plugin (`agenthub hooks install opencode` writes `plugins/agenthub.js`) forwards events
     to `agenthub hook opencode <event>`: `session.hook("prompt")` -> UserPromptSubmit (registers the
     session on its first prompt, like Codex; hub messages are appended to the prompt text, which the
     model sees); `session.hook("context")` adds the registration notice as a system part to every
@@ -374,7 +374,7 @@ As built: no skill and no `AGENTS.md` snippet (decided after step 7). The hooks 
 instead: every registered session receives it when it starts (Claude Code's SessionStart output,
 Codex's hook context, and the OpenCode plugin's system part; `hooks._context_message`). It covers all
 five rules, names the agent, and adds token-expiry and 401 warnings. Unregistered sessions get no
-agenthub text, and there is only one copy of the text to keep current. A skill or snippet would
+AgentHub text, and there is only one copy of the text to keep current. A skill or snippet would
 duplicate it in every session.
 
 ## 8. `REGISTRY.md` and the Action
