@@ -2,7 +2,7 @@
 # publishing (design section 8). It opens no issues and runs nothing from the data repo: the
 # renderer comes from the code repo at a pinned commit.
 #
-# Template: __CODE_COMMIT__ is replaced by a full commit SHA of keceli/AgentHubCode before the file
+# Template: __CODE_COMMIT__ is replaced by a full commit SHA of keceli/AgentHub-Core before the file
 # is added to the data repo as .github/workflows/registry.yml (by Murat, through the GitHub web UI
 # as keceli-agents; the agents' token has no workflow permission). Update the pin after upgrades
 # that change the renderer, so the Action and the agents render the same page.
@@ -34,7 +34,7 @@ jobs:
       - name: Check out the renderer (pinned)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: keceli/AgentHubCode
+          repository: keceli/AgentHub-Core
           ref: __CODE_COMMIT__
           path: code
           fetch-depth: 1

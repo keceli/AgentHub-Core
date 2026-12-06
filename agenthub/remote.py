@@ -130,7 +130,7 @@ def upgrade(cfg: dict, remote: str | None, source: str | None, pull: bool, yes: 
     info = util.read_json(os.path.join(HERE, "INSTALLED.json"), {}) or {}
     src = source or info.get("source", "")
     if not src or not os.path.isfile(os.path.join(src, "install")):
-        raise RemoteError("no source checkout to upgrade from (installed from %r); use --from <AgentHubCode checkout>"
+        raise RemoteError("no source checkout to upgrade from (installed from %r); use --from <AgentHub-Core checkout>"
                           % src)
     if pull and os.path.isdir(os.path.join(src, ".git")):
         print("updating %s" % src)

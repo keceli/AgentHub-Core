@@ -20,7 +20,7 @@ The full design is in [agenthub-DESIGN.md](agenthub-DESIGN.md).
 
 | I want to… | I do… |
 |---|---|
-| Set up the first machine | `git clone https://github.com/keceli/AgentHubCode && AgentHubCode/install`, paste the token once |
+| Set up the first machine | `git clone https://github.com/keceli/AgentHub-Core && AgentHub-Core/install`, paste the token once |
 | Set up every other machine | `agenthub setup-remote <ssh-alias>` from a machine already set up |
 | See what is running where | Open `REGISTRY.md` in the data repo on GitHub (the phone works), or run `ahub ls` |
 | Get back to an agent | `ahub resume <code>` prints the command; the code is the short id in the first column of `ahub ls` and `REGISTRY.md` |
@@ -98,8 +98,8 @@ hooks.
 Needs Python 3.8 or newer (standard library only) and `git`. On the first machine:
 
 ```sh
-git clone https://github.com/keceli/AgentHubCode
-AgentHubCode/install
+git clone https://github.com/keceli/AgentHub-Core
+AgentHub-Core/install
 ```
 
 The installer asks for the token of the `keceli-agents` account (hidden input) and its expiry date. It

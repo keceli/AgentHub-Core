@@ -335,7 +335,7 @@ def build_parser():
     s.set_defaults(fn=cmd_setup_remote)
     s = sub.add_parser("upgrade", help="(human) update the installed copy here, or on --remote ALIAS")
     s.add_argument("--remote", metavar="ALIAS")
-    s.add_argument("--from", dest="source", metavar="PATH", help="AgentHubCode checkout (default: where it was installed from)")
+    s.add_argument("--from", dest="source", metavar="PATH", help="AgentHub-Core checkout (default: where it was installed from)")
     s.add_argument("--no-pull", action="store_true", help="do not git pull the checkout first")
     s.add_argument("-y", "--yes", action="store_true", help="apply hook changes without asking (they are still shown)")
     s.set_defaults(fn=cmd_upgrade)

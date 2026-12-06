@@ -26,7 +26,7 @@ that agents cannot write to, and is installed as a fixed copy on each machine. N
 
 | I want to… | I do… |
 |---|---|
-| Set up the first machine | `git clone https://github.com/keceli/AgentHubCode && AgentHubCode/install`, paste the token once |
+| Set up the first machine | `git clone https://github.com/keceli/AgentHub-Core && AgentHub-Core/install`, paste the token once |
 | Set up every other machine | `agenthub setup-remote <ssh-alias>` from a machine already set up |
 | See what is running where | Open `REGISTRY.md` in the data repo on GitHub (phone works), or run `agenthub ls` |
 | Get back to an agent | Copy the resume command from its row |
@@ -58,7 +58,7 @@ Murat next prompts that agent; nothing can wake a session from outside.
 
 | | Code repo | Data repo |
 |---|---|---|
-| Location | `https://github.com/keceli/AgentHubCode` (exists; Murat's own account) | `https://github.com/keceli-agents/AgentHub.git` (exists, private) |
+| Location | `https://github.com/keceli/AgentHub-Core` (Murat's own account; renamed from AgentHubCode) | `https://github.com/keceli-agents/AgentHub.git` (exists, private) |
 | Contains | CLI, hook scripts, installer, registry renderer, tests | `agents/…`, `REGISTRY.md`, issues, one workflow file |
 | Who can write | Murat only | every agent, through the shared token |
 | Executed? | Yes, from an installed copy | **Never.** Nothing in the data clone is ever executed or imported |
@@ -66,7 +66,7 @@ Murat next prompts that agent; nothing can wake a session from outside.
 Reason: every agent holds a token that can write the data repo. If code lived there, one
 prompt-injected agent could push a modified tool and get code execution on every machine.
 
-The two names are close: **AgentHubCode** is where you (Claude Code) build and commit; the data repo
+The two names are close: **AgentHub-Core** is where you (Claude Code) build and commit; the data repo
 `keceli-agents/AgentHub` is data only, and you never commit code there. The design must not depend on whether the code repo is
 public or private.
 

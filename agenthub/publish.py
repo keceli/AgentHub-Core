@@ -134,6 +134,8 @@ def _drop(host: str, ops: list) -> None:
 
 # ------------------------------------------------------------------ git
 
+# Identifies the wrapper on every installed machine: never change this text (the code repo was later
+# renamed AgentHub-Core).
 WRAPPER_MARKER = "# agenthub wrapper: installed by AgentHubCode/install"
 
 
