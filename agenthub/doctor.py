@@ -236,6 +236,17 @@ def run(cfg: dict) -> Report:
             r.add(FAIL, "`agenthub` on PATH is %s, not the installed wrapper %s" % (found, w))
         else:
             r.add(OK, "wrapper %s" % w)
+        lp = os.path.join(os.path.dirname(w), "ahub")
+        if os.path.islink(lp) and os.readlink(lp) == w:
+            other = shutil.which("ahub")
+            if other and os.path.realpath(other) != os.path.realpath(w):
+                r.add(WARN, "alias ahub: %s comes first on PATH" % other)
+            else:
+                r.add(OK, "alias ahub -> %s" % w)
+        elif os.path.lexists(lp):
+            r.add(OK, "alias ahub: %s is something else; use `agenthub`" % lp)
+        else:
+            r.add(WARN, "alias ahub missing: re-run the installer (or `agenthub upgrade`)")
     cp = config.config_path()
     if not os.path.exists(cp):
         r.add(FAIL, "no config at %s: run the installer" % cp)

@@ -172,12 +172,13 @@ PATH). For the local machine, omit the ssh part. **VERIFY** each harness's resum
 
 ## 6. The `agenthub` CLI
 
-Named **`agenthub`** (`hub` is GitHub's older CLI). Python, standard library only, plus `git`. The
+Named **`agenthub`** (`hub` is GitHub's older CLI), with the short alias **`ahub`** (a symlink the
+installer creates unless that name is taken; added after v0). Python, standard library only, plus `git`. The
 installer checks `command -v agenthub` and refuses to shadow another program; it records the absolute
 path of a Python ≥ 3.8 interpreter and uses that everywhere (system Python on HPC may be older or
 shadowed by conda).
 
-Human commands: `ls [--all]`, `inbox`, `doctor`, `setup-remote`, `upgrade [--remote]`, `rotate`.
+Human commands: `ls [-a] [-r]`, `resume <agent>`, `inbox`, `doctor`, `setup-remote`, `upgrade [--remote]`, `rotate`.
 Model commands: section 3.2. Internal: `agenthub hook <harness> <event>`, `agenthub git-credential`,
 `agenthub config-merge` (the remote end of `rotate`).
 
@@ -387,7 +388,10 @@ issues. Deterministic output. Groups:
 4. **Stopped** — last 14 days.
 5. **Done** — last 14 days, with the result line.
 Older `stopped`/`done` agents are left off the page (folders stay; show a count). `agenthub ls` shows
-groups 1–3; `--all` shows everything.
+groups 1–3; `--all` shows everything. Added after v0: `ls` prints one aligned line per agent (colour
+only on a terminal, `NO_COLOR` honoured, summaries cut to the terminal width) and leaves out resume
+commands unless asked (`ls -r`); `resume <agent>` prints one agent's command, matching the full name,
+the project part, or a unique substring.
 
 **The Action** runs **every 4 hours on a schedule only**. Its single job is to rebuild `REGISTRY.md`
 so `stale` marks appear when no agent is publishing. It opens no issues. It checks out the code repo at

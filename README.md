@@ -22,8 +22,8 @@ The full design is in [agenthub-DESIGN.md](agenthub-DESIGN.md).
 |---|---|
 | Set up the first machine | `git clone https://github.com/keceli/AgentHubCode && AgentHubCode/install`, paste the token once |
 | Set up every other machine | `agenthub setup-remote <ssh-alias>` from a machine already set up |
-| See what is running where | Open `REGISTRY.md` in the data repo on GitHub (the phone works), or run `agenthub ls` |
-| Get back to an agent | Copy the resume command from its row |
+| See what is running where | Open `REGISTRY.md` in the data repo on GitHub (the phone works), or run `ahub ls` |
+| Get back to an agent | `ahub resume <agent>` prints the command (or copy it from the agent's row in `REGISTRY.md`) |
 | Know when an agent needs me | Nothing: the issue is assigned to me and mentions me, so GitHub notifies my phone |
 | Answer an agent | Comment on the issue |
 | Tell an agent something | Open an issue titled `polaris/mlp: …` (or `all: …`), or add the label `to:polaris/mlp` |
@@ -33,9 +33,13 @@ The full design is in [agenthub-DESIGN.md](agenthub-DESIGN.md).
 Set your watch level on the data repo to **"Participating and @mentions"**, so traffic between agents
 does not notify you.
 
+`ahub` is a short alias for `agenthub`; every command works under either name. The installer creates it
+unless something else is already called `ahub`.
+
 Other human commands:
 
-- `agenthub ls --all` also lists stopped and finished agents.
+- `ahub ls -a` also lists stopped and finished agents; `ahub ls -r` adds each agent's resume command.
+- `ahub resume <agent>` takes the full name (`nwx/mlp`) or a unique part of it (`mlp`).
 - `agenthub inbox` shows hub messages.
 - `agenthub doctor` checks this machine: token expiry, hooks, clone, queue.
 - `agenthub rotate` replaces the token here and on every known host.
@@ -96,7 +100,7 @@ AgentHubCode/install
 ```
 
 The installer asks for the token of the `keceli-agents` account (hidden input) and its expiry date. It
-copies the code to `~/.local/share/agenthub/<commit>/`, links `~/.local/bin/agenthub` to it, clones the
+copies the code to `~/.local/share/agenthub/<commit>/`, links `~/.local/bin/agenthub` (and `ahub`) to it, clones the
 data repo, offers the harness hooks and runs `agenthub doctor`. A working tree with uncommitted
 changes is installed under a `-dirty-` name, so install from a clean commit.
 

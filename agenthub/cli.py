@@ -19,7 +19,8 @@ MODEL_HELP = """model commands:
   save <file>           keep a small artifact in my folder
   done "one line"       the task is finished
 human commands:
-  ls [--all]            what runs where
+  ls [-a] [-r]          what runs where (-a: also stopped/done, -r: resume commands)
+  resume <agent>        print the command that gets back to an agent
   inbox [--agent A] [--peek]
   doctor                check this machine
   setup-remote <alias>  set up another machine over ssh      (refuses inside an agent session)
@@ -74,8 +75,8 @@ def cmd_session_end(a):
     print(agent or "")
 
 
-def cmd_ls(a):
-    cfg = _cfg()
+def _fresh_agents(cfg: dict) -> tuple:
+    """Sync the clone (best effort) and read it. Returns (host, agents, n_ignored, note)."""
     host = config.host_name(cfg)
     note = ""
     lock = Lock(os.path.join(config.state_dir(host), "publish.lock"), remote_stale=600)
@@ -84,46 +85,64 @@ def cmd_ls(a):
             publish.ensure_clone(cfg, host)
             publish.sync_to_remote(host)
         except publish.PublishError as e:
-            note = "(could not reach the data repo; showing the last copy: %s)" % str(e)[:120]
+            note = "could not reach the data repo; showing the last copy: %s" % str(e)[:120]
         finally:
             lock.release()
     else:
-        note = "(a publish is in progress; showing the last copy)"
+        note = "a publish is in progress; showing the last copy"
     # A hook that ran while we held the lock did not start a publisher (it saw the lock held);
     # start one now so its operations are not left waiting for the next event.
     core.sweep_dead(cfg, host)
     if publish.pending(host):
         publish.spawn_publisher(host)
     agents, ignored = render.load_agents(publish.clone_dir(host))
-    groups, hidden = render.grouped(agents, time.time())
+    return host, agents, ignored, note
+
+
+def cmd_ls(a):
+    from . import term
+    host, agents, ignored, note = _fresh_agents(_cfg())
+    now = time.time()
+    groups, hidden = render.grouped(agents, now)
     shown = [k for k, _ in render.GROUPS] if a.all else ["needs", "working", "idle"]
-    titles = dict(render.GROUPS)
-    queued = len(publish.pending(host))
-    for key in shown:
-        rows = groups[key]
-        print("%s (%d)" % (titles[key], len(rows)))
-        for ag in rows:
-            st = ag["state"] + (" (stale)" if render.is_stale(ag, time.time()) else "")
-            seen = ag.get("last_seen", "")
-            age = ""
-            t = util.parse_iso(seen)
-            if t:
-                m = int((time.time() - t) // 60)
-                age = "%dm ago" % m if m < 120 else "%dh ago" % (m // 60) if m < 2880 else "%dd ago" % (m // 1440)
-            print("  %-28s %-11s %-16s %-9s %s" % (ag["agent"], ag.get("harness", ""), st, age, ag.get("summary", "")))
-            cmd = render.resume_command(ag)
-            if cmd:
-                print("      %s" % cmd)
+    st = term.Style()
+    for line in term.ls_lines(groups, shown, now, st, resume=a.resume):
+        print(line)
+    notes = []
     if not a.all:
         rest = len(groups["stopped"]) + len(groups["done"]) + hidden
         if rest:
-            print("(%d stopped/done not shown; --all)" % rest)
+            notes.append("%d stopped/done hidden (ls --all)" % rest)
+    elif hidden:
+        notes.append("%d older than %d days hidden" % (hidden, render.KEEP_DAYS))
+    if not a.resume:
+        notes.append("resume commands: ls -r, or resume <agent>")
     if ignored:
-        print("(%d invalid status files ignored)" % ignored)
+        notes.append("%d invalid status files ignored" % ignored)
+    queued = len(publish.pending(host))
     if queued:
-        print("(%d local operations not yet published)" % queued)
+        notes.append("%d local operations not yet published" % queued)
     if note:
-        print(note)
+        notes.append(note)
+    if notes:
+        print()
+        print(st(" · ".join(notes), "2"))
+
+
+def cmd_resume(a):
+    from . import term
+    _, agents, _, note = _fresh_agents(_cfg())
+    ag, names = term.find_agent(agents, a.agent)
+    if not ag:
+        if names:
+            raise core.CommandError("%r matches several agents: %s" % (a.agent, ", ".join(names)))
+        raise core.CommandError("no agent matches %r (see `agenthub ls --all`)" % a.agent)
+    cmd = render.resume_command(ag)
+    if not cmd:
+        raise core.CommandError("%s has no resume command (no session id recorded)" % ag["agent"])
+    if note:
+        print("(%s)" % note, file=sys.stderr)
+    print(cmd)
 
 
 def cmd_git_credential(a):
@@ -329,8 +348,12 @@ def build_parser():
     s.add_argument("--quiet", action="store_true")
     s.set_defaults(fn=cmd_refresh)
     s = sub.add_parser("ls", help="what runs where")
-    s.add_argument("--all", action="store_true")
+    s.add_argument("-a", "--all", action="store_true", help="also stopped and done agents")
+    s.add_argument("-r", "--resume", action="store_true", help="show each agent's resume command")
     s.set_defaults(fn=cmd_ls)
+    s = sub.add_parser("resume", help="print the command that gets back to an agent")
+    s.add_argument("agent", help="full name (host/project) or a unique part of it")
+    s.set_defaults(fn=cmd_resume)
 
     s = sub.add_parser("publish", help="(internal) publish queued operations")
     s.add_argument("--quiet", action="store_true")

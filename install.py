@@ -1,7 +1,8 @@
 """agenthub installer (run through ./install). Standard library only.
 
 1. Copy the code to ~/.local/share/agenthub/<version>/ (read-only) and record the commit.
-2. Write ~/.local/bin/agenthub, a wrapper that runs that copy with a fixed interpreter.
+2. Write ~/.local/bin/agenthub, a wrapper that runs that copy with a fixed interpreter, and the
+   short alias ~/.local/bin/ahub (a symlink to it) unless something else already has that name.
 3. Write the config (token asked once, hidden input), with this machine's host name.
 4. Clone the data repo with agenthub's own credential helper (by running the installed copy).
 """
@@ -156,6 +157,26 @@ def write_wrapper(wp: str, dest: str, python: str) -> None:
     util.atomic_write(wp, text, 0o755)
 
 
+ALIAS = "ahub"
+
+
+def link_alias(wp: str) -> str:
+    """~/.local/bin/ahub -> the wrapper. Never replaces anything that is not already that link."""
+    lp = os.path.join(os.path.dirname(wp), ALIAS)
+    if os.path.islink(lp) and os.readlink(lp) == wp:
+        return "alias %s -> %s" % (lp, wp)
+    if os.path.lexists(lp):
+        return "alias: %s exists and is not agenthub's link; left alone (use `agenthub`)" % lp
+    other = shutil.which(ALIAS)
+    try:
+        os.symlink(wp, lp)
+    except OSError as e:
+        return "alias: could not create %s: %s" % (lp, e)
+    if other and os.path.realpath(other) != os.path.realpath(wp):
+        return "alias %s -> %s (but %s comes first on PATH)" % (lp, wp, other)
+    return "alias %s -> %s" % (lp, wp)
+
+
 def ask(prompt: str, default: str = "") -> str:
     v = input("%s%s: " % (prompt, " [%s]" % default if default else "")).strip()
     return v or default
@@ -251,6 +272,7 @@ def main() -> None:
     write_wrapper(wp, dest, a.python)
     print("installed %s (commit %s%s) -> %s" % (__version__, commit[:12], ", uncommitted changes" if dirty else "", dest))
     print("wrapper %s (python %s)" % (wp, a.python))
+    print(link_alias(wp))
     cfg = configure(a)
     host = config.host_name(cfg)
     print("config %s, host name %s" % (config.config_path(), host))

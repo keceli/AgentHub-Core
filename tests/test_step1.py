@@ -563,8 +563,26 @@ class InstallTest(Env):
                                  stdout=subprocess.PIPE).stdout.decode().splitlines()
         self.assertEqual(helpers[0], "")
         self.assertEqual(helpers[1], "!" + wrapper + " git-credential")
+        # The short alias runs the same wrapper.
+        alias = os.path.join(os.environ["HOME"], ".local", "bin", "ahub")
+        self.assertEqual(os.readlink(alias), wrapper)
+        self.assertEqual(subprocess.run([alias, "version"], stdout=subprocess.PIPE).stdout, v.stdout)
         # Re-running is safe.
         self.assertEqual(self.run_install().returncode, 0)
+        self.assertEqual(os.readlink(alias), wrapper)
+
+    def test_alias_leaves_other_ahub_alone(self):
+        b = os.path.join(os.environ["HOME"], ".local", "bin")
+        os.makedirs(b)
+        other = os.path.join(b, "ahub")
+        with open(other, "w") as f:
+            f.write("#!/bin/sh\necho someone else\n")
+        p = self.run_install()
+        self.assertEqual(p.returncode, 0, p.stderr.decode())
+        self.assertIn("left alone", p.stdout.decode())
+        self.assertFalse(os.path.islink(other))
+        with open(other) as f:
+            self.assertIn("someone else", f.read())
 
     def test_refuses_to_shadow(self):
         b = os.path.join(os.environ["HOME"], ".local", "bin")
