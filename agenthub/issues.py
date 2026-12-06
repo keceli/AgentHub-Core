@@ -13,6 +13,7 @@ Local files (per host, never committed), under cache/:
   issues.json                 summary of every known issue + the `since` marker for the next list
   inbox/<project>/state.json  per agent: what it has seen (written by the refresher only)
   inbox/<project>/pending/    one file per item waiting for delivery (the hook deletes delivered ones)
+  inbox/<project>/asks.json   asks this agent opened that the last refresh has not seen yet
 """
 from __future__ import annotations
 
@@ -299,7 +300,7 @@ def _reconcile_asks(cfg: dict, host: str, agent: str, issues: dict) -> None:
     n = open_asks(issues, agent)
     path = os.path.join(_inbox_dir(host, agent), "open_asks")
     try:
-        old = int(open(path).read().strip())
+        old = int(util.read_text(path).strip())
     except (OSError, ValueError):
         old = None
     if old != n:
@@ -368,6 +369,7 @@ def ask(cfg: dict, text: str) -> tuple:
     body = _body(agent, "%s\n\n@%s: answer with a comment here; close the issue when it is settled." % (text, human))
     issue = cl.create_issue("%s asks: %s" % (agent, guard.one_line(text, 80)), body, ["needs-human"], [human])
     _bump_open_asks(host, agent, +1)
+    _remember_ask(host, agent, issue["number"], guard.one_line(text, 80))
     now = util.now_ts()
     publish.enqueue(host, {"agent": agent, "kind": "log", "ts": now,
                            "line": "- %s ask #%d: %s" % (util.iso(now), issue["number"], guard.one_line(text, 200))})
@@ -375,11 +377,53 @@ def ask(cfg: dict, text: str) -> tuple:
     return agent, rec, issue
 
 
+def _asks_path(host: str, agent: str) -> str:
+    return os.path.join(_inbox_dir(host, agent), "asks.json")
+
+
+def _remember_ask(host: str, agent: str, number: int, title: str) -> None:
+    """Bridge until the next refresh lists the new issue in issues.json."""
+    path = _asks_path(host, agent)
+    mine = util.read_json(path) or {}
+    mine[str(number)] = title
+    util.ensure_dir(os.path.dirname(path))
+    util.write_json(path, mine)
+
+
+def own_open_asks(host: str, agent: str) -> list:
+    """[(number, title)] of this agent's open asks (not the automatic stuck issue), oldest first."""
+    known = load_issues(host).get("issues", {})
+    found = {}
+    for n, s in known.items():
+        if (s.get("state") == "open" and s.get("sender") == agent and "needs-human" in s.get("labels", [])
+                and "stuck" not in s.get("labels", [])):
+            found[n] = s.get("title", "").split(" asks: ", 1)[-1]
+    path = _asks_path(host, agent)
+    mine = util.read_json(path) or {}
+    unseen = {n: t for n, t in mine.items() if n not in known}
+    if unseen != mine:
+        util.write_json(path, unseen)
+    found.update(unseen)
+    return sorted(((int(n), t) for n, t in found.items()), key=lambda x: x[0])
+
+
+def ask_reminder(host: str, agent: str) -> str:
+    """Turn-start note while the agent has open asks: the human may have answered in the chat instead."""
+    asks = own_open_asks(host, agent)
+    if not asks:
+        return ""
+    listed = ", ".join('#%d "%s"' % (n, t) for n, t in asks[:DELIVER_MAX])
+    if len(asks) > DELIVER_MAX:
+        listed += " and %d more" % (len(asks) - DELIVER_MAX)
+    return ("agenthub: your open asks: %s. If the human's message answers one, close it: "
+            'agenthub reply <#> "answered in chat: <one line>" --close' % listed)
+
+
 def _bump_open_asks(host: str, agent: str, delta: int) -> None:
     """Show 'Needs you' right away; the next refresh recomputes the real count from GitHub."""
     path = os.path.join(_inbox_dir(host, agent), "open_asks")
     try:
-        n = int(open(path).read().strip())
+        n = int(util.read_text(path).strip())
     except (OSError, ValueError):
         n = 0
     n = max(0, n + delta)
@@ -498,6 +542,7 @@ def wait(cfg: dict, number: int, agent: str, rec: dict | None, out=sys.stdout) -
                     out.write("--- [%s] %s:\n%s\n" % (trust_of(a, c.get("lastEditedAt"), human),
                                                       sender_of(a, c.get("body", ""), bot), _strip_sender(c.get("body", ""))))
                 out.write(TRUST_NOTE + "\n")
+                out.write('When it is settled, close it: agenthub reply %d "..." --close\n' % number)
                 _mark_seen(host, agent, number, max(c.get("databaseId") or 0 for c in new))
                 return 0
             if th.get("state", "").lower() == "closed":

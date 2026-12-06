@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from agenthub import render, term, util  # noqa: E402
+from agenthub import hooks, render, term, util  # noqa: E402
 
 NOW = 1_800_000_000.0
 
@@ -148,6 +148,43 @@ class CodeTest(unittest.TestCase):
         self.assertTrue(any(l.startswith("  ● %s  nwx/mlp" % code) for l in term.ls_lines(groups, ["working"], NOW, style())))
         reg = render.render(agents, NOW)
         self.assertIn("| `` %s `` | nwx/mlp |" % code, reg)
+
+
+QUMOL_END = """## Not changed
+- **Using one ANI network instead of all 8** would make MD about 3.5x faster.
+
+## Next steps
+Shall I commit and push this to `main`? Then deploy it with:
+```
+! ssh -t si 'cd /usr/local/qumol && bash deploy/install-macos.sh?x=1'
+```
+That re-run also switches the service's `QUMOL_UMA_SETTINGS` from `default` to `auto`.
+
+The benchmark scripts are in `~/qumol-bench/` on si. I can add a cleaned-up version to `scripts/` if you want."""
+
+
+class QuestionTest(unittest.TestCase):
+    def test_question_before_a_command_and_a_closing_remark(self):
+        self.assertEqual(hooks.ending_question(QUMOL_END), "Shall I commit and push this to main?")
+
+    def test_bold_last_line(self):
+        self.assertEqual(hooks.ending_question("Done.\n\n**Want me to open a PR?**"), "Want me to open a PR?")
+
+    def test_no_question(self):
+        for text in (None, "", "All tests pass. Pushed to main.",
+                     "Is it fast? Yes: 2x.\n" + "\n".join("line %d." % i for i in range(10)),
+                     "See https://x.org/a?b=1 for details.", "```\nwhat?\n```\nDone."):
+            self.assertEqual(hooks.ending_question(text), "", text)
+
+    def test_listed_under_needs_you(self):
+        a = ag("m1pro/qumol", "idle", 30, render.QUESTION_PREFIX + "Shall I push?")
+        groups, _ = render.grouped([a, ag("m1pro/b", "idle", 30, "benchmarks done")], NOW)
+        self.assertEqual([x["agent"] for x in groups["needs"]], ["m1pro/qumol"])
+        text = "\n".join(term.ls_lines(groups, ["needs"], NOW, style()))
+        self.assertIn("idle, question", text)
+        self.assertIn("  Shall I push?", text)
+        self.assertNotIn("Question: Shall", text)
+        self.assertNotEqual(render.classify(ag("m1pro/c", "active", 0, "Question: x"), NOW), "needs")
 
 
 if __name__ == "__main__":

@@ -207,10 +207,19 @@ def _check_text(text: str) -> str:
     return line
 
 
+def _remember_summary(host: str, rec: dict | None, line: str) -> None:
+    """The agent's own summary, restored when a turn-end question is answered (hooks)."""
+    if rec:
+        rec["summary"] = line
+        rec.pop("question", None)
+        sessions.save_record(host, rec)
+
+
 def status(cfg: dict, text: str) -> str:
-    agent, _ = sessions.resolve(cfg)
+    agent, rec = sessions.resolve(cfg)
     line = _check_text(text)
     host = agent.split("/", 1)[0]
+    _remember_summary(host, rec, line)
     now = util.now_ts()
     publish.enqueue(host, {"agent": agent, "kind": "set", "fields": {"summary": line}, "ts": now})
     publish.enqueue(host, {"agent": agent, "kind": "log", "ts": now, "line": _log_line(now, "status: " + line)})
@@ -224,7 +233,7 @@ def done(cfg: dict, text: str) -> str:
     host = agent.split("/", 1)[0]
     if rec:
         rec["state"] = "done"
-        sessions.save_record(host, rec)
+        _remember_summary(host, rec, line)
     now = util.now_ts()
     publish.enqueue(host, {"agent": agent, "kind": "set", "fields": {"state": "done", "summary": line}, "ts": now})
     publish.enqueue(host, {"agent": agent, "kind": "log", "ts": now, "line": _log_line(now, "done: " + line)})

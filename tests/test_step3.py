@@ -110,6 +110,20 @@ class AskTest(GHEnv):
         self.refresh()
         self.assertIn("[information]", self.delivered(a))
 
+    def test_reminder_until_the_ask_is_closed(self):
+        a = self.agent("mlp", 1)
+        self.as_agent(a)
+        self.assertEqual(issues.ask_reminder("alpha", a), "")
+        _, _, i1 = issues.ask(self.cfg, "Use split A or B?")
+        text = issues.ask_reminder("alpha", a)  # before any refresh: from asks.json
+        self.assertIn('#%d "Use split A or B?"' % i1["number"], text)
+        self.assertIn('agenthub reply <#> "answered in chat: <one line>" --close', text)
+        self.refresh()
+        self.assertIn("#%d" % i1["number"], issues.ask_reminder("alpha", a))
+        issues.reply(self.cfg, i1["number"], "answered in chat: B", close=True)
+        self.assertEqual(issues.ask_reminder("alpha", a), "")
+        self.assertEqual(self.published(a, "open_asks"), "0")
+
     def test_secret_refused(self):
         self.as_agent(self.agent("mlp", 1))
         with self.assertRaises(issues.IssueError):

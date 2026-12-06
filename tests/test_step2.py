@@ -135,6 +135,28 @@ class HookTest(Env):
         self.assertIn("registered as agent alpha/mlp ", out)
         self.assertEqual(self.published_state(), "idle")
 
+    def published_field(self, field, agent="alpha/mlp"):
+        publish.publish(self.cfg, "alpha", wait=10)
+        return statusfile.parse(self.remote_file("agents/%s/status.md" % agent)).get(field)
+
+    def test_turn_end_question_shows_until_the_next_prompt(self):
+        self.hook("SessionStart", source="startup")
+        self.hook("UserPromptSubmit", prompt="go")
+        env = dict(os.environ, CLAUDE_CODE_SESSION_ID=uid(1))
+        subprocess.run([sys.executable, "-I", ENTRY, "status", "benchmarks done"], env=env, check=True,
+                       cwd=self.proj, stdout=subprocess.DEVNULL)
+        self.hook("Stop", last_assistant_message="All done.\n\nShall I commit and push this to `main`?")
+        self.assertEqual(self.state(), "idle")
+        self.assertEqual(self.published_field("summary"), "Question: Shall I commit and push this to main?")
+        self.hook("UserPromptSubmit", prompt="yes")
+        self.assertEqual(self.published_field("summary"), "benchmarks done")
+        self.hook("Stop", last_assistant_message="Pushed.")
+        self.assertEqual(self.published_field("summary"), "benchmarks done")
+        # A secret-looking question is not published.
+        self.hook("UserPromptSubmit", prompt="x")
+        self.hook("Stop", last_assistant_message="Use password=hunter2hunter2 here?")
+        self.assertEqual(self.published_field("summary"), "Question: (see the agent's terminal)")
+
     def test_second_session_same_project_gets_suffix(self):
         self.hook("SessionStart", source="startup")
         other = subprocess.Popen(["sleep", "300"])

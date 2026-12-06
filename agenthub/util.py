@@ -98,6 +98,12 @@ def read_json(path: str, default=None):
         return default
 
 
+def read_text(path: str) -> str:
+    """The file's text; OSError if it cannot be read (callers decide)."""
+    with open(path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
 def write_json(path: str, obj) -> None:
     atomic_write(path, json.dumps(obj, indent=1, sort_keys=True) + "\n")
 

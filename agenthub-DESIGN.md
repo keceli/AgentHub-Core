@@ -277,11 +277,27 @@ the session-start message and `doctor` output: an expired token must not look li
 | Moment | Effect |
 |---|---|
 | Session starts | Claim name, set `active`, publish. Tell the model its name and the commands; warn if the token expires within 14 days or the last API call returned 401 |
-| Turn starts | Set `active`; show new inbox items **from the cache**; start a background inbox refresh (so mail can arrive one turn late) |
+| Turn starts | Set `active`; show new inbox items **from the cache**, and the agent's own open asks with how to close one the human answered in the chat; start a background inbox refresh (so mail can arrive one turn late) |
 | After each tool call | Touch the `last_seen` timestamp file; clear `waiting` if set |
 | Permission or input prompt appears | Set `waiting`, publish, start the 30-minute timer |
-| Turn ends, fails, or the harness reports the session idle | Set `idle`, publish immediately |
+| Turn ends, fails, or the harness reports the session idle | Set `idle`, publish immediately. If the turn's last message ends with a question (see below), show it |
 | Session ends | Set `stopped`, publish; release the name claim |
+
+**Questions asked in the chat (added after v0):** an agent that finishes a turn by asking "Shall I
+push?" is not blocked, so it rarely runs `ask`, and the hub showed it as plain `idle`. The Stop hook now
+reads `last_assistant_message` (Claude Code and Codex send it; OpenCode does not) and looks for a
+sentence ending in `?` in the last six lines of prose, code blocks removed. If it finds one, it publishes
+`summary: "Question: <sentence>"` (at most 200 characters; replaced by "(see the agent's terminal)" if it
+looks like a secret). No new status field, so older versions and the pinned Action still accept the
+file. An `idle` or `done` agent with that summary is listed under Needs you as "idle, question". The next
+prompt restores the summary the agent last set with `status` or `done`. No issue is opened by the hook;
+the session-start message also asks the agent to run `agenthub ask` (without `--wait`) when it ends a
+turn with a question, so the question reaches GitHub too.
+
+**Asks answered in the chat:** nothing links a chat answer to the open issue, which kept the agent under
+Needs you. While an agent has open asks (from `issues.json`, plus `asks.json` for asks the refresher has
+not seen yet; the automatic `stuck` issue excluded), each turn start lists them and tells the agent to
+close one the human's message answered with `agenthub reply <#> "answered in chat: ..." --close`.
 
 **The 30-minute timer:** one detached process per agent (pid file). When it fires it re-reads the
 state; only if the agent is still `waiting` does it open the `stuck` issue. The tool closes that issue

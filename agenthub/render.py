@@ -125,11 +125,20 @@ def load_agents(root: str) -> tuple:
     return agents, ignored
 
 
+# A Stop hook puts the question an agent ended its turn with into its summary, with this prefix
+# (no new status field, so older AgentHub versions and the pinned Action still accept the file).
+QUESTION_PREFIX = "Question: "
+
+
+def has_question(a: dict) -> bool:
+    return a.get("state") in ("idle", "done") and str(a.get("summary", "")).startswith(QUESTION_PREFIX)
+
+
 def classify(a: dict, now: float) -> str | None:
     """Group key, or None if the agent is too old to show."""
     st = a["state"]
     seen = util.parse_iso(a.get("last_seen", "")) or util.parse_iso(a.get("started", "")) or 0
-    if st == "waiting" or a.get("open_asks", 0) > 0:
+    if st == "waiting" or a.get("open_asks", 0) > 0 or has_question(a):
         return "needs"
     if st == "active":
         return "working"

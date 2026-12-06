@@ -15,7 +15,7 @@ import subprocess
 import sys
 import traceback
 
-from . import config, core, issues, publish, sessions, util, watcher
+from . import config, core, guard, issues, publish, render, sessions, util, watcher
 
 MAX_INPUT = 1 << 20
 
@@ -281,6 +281,8 @@ def _context_message(cfg: dict, agent: str) -> str:
         '  agenthub save <file>         to keep a small artifact (< 1 MB)',
         '  agenthub done "one line"     when the task is finished',
         '  agenthub ask "question" --wait   when only the human can unblock you (instead of stopping)',
+        '  agenthub ask "question"       also when you end your turn with a question or decision for the human',
+        '  If the human answers one of your asks in this chat, close it: agenthub reply <#> "answered in chat" --close',
         '  agenthub tell <host/project|all> "message"   (prefer one agent over all)',
         '  agenthub reply <#> "message" [--close]   agenthub read <#>   agenthub inbox',
         "Messages from the hub arrive at the start of your turns. " + issues.TRUST_NOTE,
@@ -311,6 +313,57 @@ def _env_file_export(agent: str) -> None:
 def _transcript(d: dict) -> str:
     t = d.get("transcript_path", "")
     return t if isinstance(t, str) and t.endswith(".jsonl") and os.path.isabs(t) else ""
+
+
+_FENCE = re.compile(r"```.*?(?:```|\Z)", re.S)
+_SENTENCE_END = re.compile(r"(?<=[.!?:])\s+")
+QUESTION_TAIL_LINES = 6
+QUESTION_MAX = 200
+
+
+def ending_question(text) -> str:
+    """The question an assistant message ends with, or "". Looks at the last few lines of prose
+    (code blocks removed): offering a next step usually comes before a command or a closing remark."""
+    if not isinstance(text, str) or "?" not in text:
+        return ""
+    prose = _FENCE.sub("\n", text)
+    lines = [l.strip() for l in prose.splitlines() if l.strip()][-QUESTION_TAIL_LINES:]
+    for line in reversed(lines):
+        line = re.sub(r"`([^`\n]*)`", r"\1", line).replace("**", "").replace("__", "")
+        line = line.lstrip("#>-*+ ").strip()
+        for sentence in reversed(_SENTENCE_END.split(line)):
+            if sentence.rstrip(")\"' ").endswith("?") and len(sentence) > 3:
+                return guard.one_line(sentence, QUESTION_MAX)
+    return ""
+
+
+def _note_question(host: str, sid: str, message) -> bool:
+    """Turn end: show a question the agent ended with as its summary, under Needs you. The agent's
+    own summary comes back with the human's next prompt (_clear_question)."""
+    rec = sessions.load_record(host, sid)
+    if not rec or not rec.get("agent") or rec.get("ended"):
+        return False
+    q = ending_question(message)
+    if not q:
+        return _clear_question(host, rec)
+    if guard.find_secret(q):
+        q = "(see the agent's terminal)"
+    line = render.QUESTION_PREFIX + q
+    if rec.get("question") == line:
+        return False
+    rec["question"] = line
+    sessions.save_record(host, rec)
+    publish.enqueue(host, {"agent": rec["agent"], "kind": "set", "fields": {"summary": line}})
+    return True
+
+
+def _clear_question(host: str, rec: dict) -> bool:
+    if not rec.get("question"):
+        return False
+    rec.pop("question", None)
+    sessions.save_record(host, rec)
+    publish.enqueue(host, {"agent": rec["agent"], "kind": "set", "fields": {"summary": rec.get("summary") or None}})
+    return True
 
 
 def _set_waiting(cfg: dict, host: str, sid: str, rec: dict) -> None:
@@ -453,11 +506,15 @@ def handle(harness: str, event: str, d: dict) -> str:
     if event == "UserPromptSubmit":
         if in_subagent:
             return ""
+        cleared = _clear_question(host, rec)
         core.set_state(cfg, sid, "active")
+        if cleared:
+            publish.spawn_publisher(host)
         watcher.ensure(host, sid)
         text = issues.deliver(host, rec["agent"])  # from the cache: no network here
+        reminder = issues.ask_reminder(host, rec["agent"])
         issues.spawn_refresh(host)  # so new mail is ready for the next turn
-        return text
+        return "\n".join(t for t in (text, reminder) if t)
     if event in ("PostToolUse", "PostToolUseFailure"):
         core.heartbeat(cfg, sid)
         if event == "PostToolUseFailure" and d.get("is_interrupt") and not in_subagent:
@@ -479,7 +536,11 @@ def handle(harness: str, event: str, d: dict) -> str:
             core.set_state(cfg, sid, "idle", keep_done=True)
         return ""
     if event in ("Stop", "StopFailure"):
+        changed = event == "Stop" and not in_subagent and \
+            _note_question(host, sid, d.get("last_assistant_message"))  # Claude Code and Codex send it
         core.set_state(cfg, sid, "idle", keep_done=True)
+        if changed:
+            publish.spawn_publisher(host)  # set_state starts it only when the state itself changed
         return ""
     if event == "SessionEnd":
         reason = d.get("reason", "")

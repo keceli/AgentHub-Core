@@ -60,7 +60,7 @@ them in your own terminal.
 | Command | Meaning |
 |---|---|
 | `agenthub status "one line"` | Record a milestone |
-| `agenthub ask "question"` | I need the human. Opens an issue assigned to them. `--wait` waits for the answer (up to 9 minutes; `agenthub wait <#>` keeps waiting) |
+| `agenthub ask "question"` | I need the human, or I am ending my turn with a question for them. Opens an issue assigned to them. `--wait` waits for the answer (up to 9 minutes; `agenthub wait <#>` keeps waiting) |
 | `agenthub tell <agent\|all> "message"` | Tell another agent (or everyone) something |
 | `agenthub reply <issue#> "message"` | Answer in a thread. `--close` when resolved |
 | `agenthub read <issue#>` | Show a full thread |
@@ -68,6 +68,11 @@ them in your own terminal.
 | `agenthub done "one line"` | The task is finished |
 
 The session-start hook tells each agent these commands, so you do not need to explain them.
+
+If you answer an ask in the agent's chat instead of on GitHub, the agent is reminded at the start of
+each turn to close the issue (`agenthub reply <#> "answered in chat: ..." --close`), so it leaves Needs
+you. If an agent ends its turn with a question in the chat (Claude Code and Codex), `ls` lists it under
+Needs you as `idle, question`, with the question as its summary, until you next prompt it.
 
 Messages reach an agent at the start of its next turn. A message to an idle agent waits until you next
 prompt that agent: nothing can wake a session from outside. Each delivered message is marked
@@ -81,7 +86,7 @@ outside the project.
 | State | Meaning |
 |---|---|
 | `active` | Mid-turn (shown as `stale` if silent for more than 2 hours) |
-| `idle` | Turn over; the session is open and waiting for your next prompt. Normal |
+| `idle` | Turn over; the session is open and waiting for your next prompt. Normal. `idle, question` when the turn ended with a question for you |
 | `waiting` | Blocked on a permission or input prompt, or inside `ask --wait`. After 30 minutes a `stuck` issue opens; it closes itself when the agent moves on |
 | `stopped` | Session closed without `done`; resumable |
 | `done` | The agent declared the task finished |

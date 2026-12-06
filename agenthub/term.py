@@ -59,6 +59,8 @@ def state_text(a: dict, now: float) -> str:
     s = a["state"]
     if render.is_stale(a, now):
         s += ", stale"
+    if render.has_question(a):
+        s += ", question"
     n = a.get("open_asks", 0)
     if n:
         s += ", %d ask%s" % (n, "" if n == 1 else "s")
@@ -94,7 +96,10 @@ def ls_lines(groups: dict, shown: list, now: float, st: Style, resume: bool = Fa
             stxt = state_text(a, now)
             when = age(a.get("last_seen", ""), now)
             used = 2 + 1 + 1 + w_code + 2 + w_name + 2 + w_harn + 2 + w_state + 2 + 4 + 2
-            summary = _cut(a.get("summary", ""), st.width - used if st.width else 0, st)
+            summary = a.get("summary", "")
+            if render.has_question(a):
+                summary = summary[len(render.QUESTION_PREFIX):]
+            summary = _cut(summary, st.width - used if st.width else 0, st)
             state_code = "0" if key == "idle" else colour
             out.append("  %s %s  %s  %s  %s  %s  %s" % (
                 st.marker(key), st(codes[a["agent"]].ljust(w_code), colour), st(a["agent"].ljust(w_name), "1"), st(harn.ljust(w_harn), "2"),
