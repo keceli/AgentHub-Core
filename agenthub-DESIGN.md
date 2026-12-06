@@ -59,7 +59,7 @@ Murat next prompts that agent; nothing can wake a session from outside.
 | | Code repo | Data repo |
 |---|---|---|
 | Location | `https://github.com/keceli/AgentHubCode` (exists; Murat's own account) | `https://github.com/keceli-agents/AgentHub.git` (exists, private) |
-| Contains | CLI, hook scripts, installer, skill text, registry renderer, tests | `agents/…`, `REGISTRY.md`, issues, one workflow file |
+| Contains | CLI, hook scripts, installer, registry renderer, tests | `agents/…`, `REGISTRY.md`, issues, one workflow file |
 | Who can write | Murat only | every agent, through the shared token |
 | Executed? | Yes, from an installed copy | **Never.** Nothing in the data clone is ever executed or imported |
 
@@ -368,6 +368,13 @@ partly wrong, so read the current docs:**
 - Prefer `tell <agent>` over `tell all`.
 - Apply the trust levels of section 5.5.
 - Never put secrets in status lines, messages, or artifacts.
+
+As built: no skill and no `AGENTS.md` snippet (decided after step 7). The hooks deliver this text
+instead: every registered session receives it when it starts (Claude Code's SessionStart output,
+Codex's hook context, and the OpenCode plugin's system part; `hooks._context_message`). It covers all
+five rules, names the agent, and adds token-expiry and 401 warnings. Unregistered sessions get no
+agenthub text, and there is only one copy of the text to keep current. A skill or snippet would
+duplicate it in every session.
 
 ## 8. `REGISTRY.md` and the Action
 
