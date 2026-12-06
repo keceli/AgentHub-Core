@@ -268,6 +268,10 @@ def main() -> None:
     except util.HumanOnly as e:
         die(str(e))
 
+    if a.upgrade and not a.merge_config and not config.load().get("host." + config.machine_key()) \
+            and not os.environ.get("AGENTHUB_HOST"):
+        # Checked before anything is written: a failed upgrade must not leave a copy behind.
+        die("--upgrade on a machine that is not set up; run the installer (or setup-remote) instead")
     wp = wrapper_path()
     check_no_shadow(wp)
     files = code_files()
