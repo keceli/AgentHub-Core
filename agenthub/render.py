@@ -5,6 +5,7 @@ Output depends only on the status files and ``now``.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import shlex
 import urllib.parse
@@ -21,6 +22,42 @@ GROUPS = (
     ("stopped", "Stopped"),
     ("done", "Done"),
 )
+
+
+# Short codes: a fixed hash of the agent name, so the same agent has the same code on every machine and in
+# REGISTRY.md, with no coordination. Crockford's base32 alphabet (no i, l, o, u: nothing to misread).
+CODE_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
+CODE_MIN = 3
+
+
+def full_code(agent: str) -> str:
+    n = int.from_bytes(hashlib.sha256(agent.encode("utf-8")).digest()[:10], "big")
+    out = ""
+    for _ in range(16):
+        out += CODE_ALPHABET[n & 31]
+        n >>= 5
+    return out
+
+
+def short_codes(agents: list) -> dict:
+    """{agent name: code}: the shortest prefix (at least CODE_MIN) of its full code that no other agent shares."""
+    full = sorted((full_code(a["agent"]), a["agent"]) for a in agents)
+
+    def common(x: str, y: str) -> int:
+        n = 0
+        while n < len(x) and n < len(y) and x[n] == y[n]:
+            n += 1
+        return n
+
+    out = {}
+    for i, (f, name) in enumerate(full):
+        n = CODE_MIN - 1
+        if i > 0:
+            n = max(n, common(f, full[i - 1][0]))
+        if i + 1 < len(full):
+            n = max(n, common(f, full[i + 1][0]))
+        out[name] = f[:n + 1]
+    return out
 
 
 def harness_resume(harness: str, session_id: str) -> str:
@@ -139,6 +176,7 @@ def _code(s: str) -> str:
 
 def render(agents: list, now: float, repo_url: str = "", ignored: int = 0) -> str:
     groups, hidden = grouped(agents, now)
+    codes = short_codes(agents)
     out = [
         "# Agents",
         "",
@@ -153,8 +191,8 @@ def render(agents: list, now: float, repo_url: str = "", ignored: int = 0) -> st
             out.append("_none_")
             out.append("")
             continue
-        out.append("| Agent | Harness | State | Last seen (UTC) | Summary | Resume | Issues |")
-        out.append("|---|---|---|---|---|---|---|")
+        out.append("| Code | Agent | Harness | State | Last seen (UTC) | Summary | Resume | Issues |")
+        out.append("|---|---|---|---|---|---|---|---|")
         for a in rows:
             state = a["state"]
             if is_stale(a, now):
@@ -165,7 +203,8 @@ def render(agents: list, now: float, repo_url: str = "", ignored: int = 0) -> st
             if repo_url:
                 q = urllib.parse.quote('is:open "%s"' % a["agent"])
                 issues = "[open](%s/issues?q=%s)" % (repo_url, q)
-            out.append("| %s | %s | %s | %s | %s | %s | %s |" % (
+            out.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (
+                _code(codes[a["agent"]]),
                 _cell(a["agent"]),
                 _cell(a.get("harness", "")),
                 _cell(state),

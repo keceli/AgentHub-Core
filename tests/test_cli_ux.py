@@ -112,6 +112,43 @@ class FindTest(unittest.TestCase):
         self.assertEqual(self.find("hub"), ["m1pro/hub", "nwx/hub"])  # project name in two hosts
         self.assertEqual(self.find("zzz"), [])
 
+    def test_lookup_by_code(self):
+        codes = render.short_codes(self.agents)
+        for name, code in codes.items():
+            self.assertEqual(self.find(code), name)
+            self.assertEqual(self.find(code.upper()), name)
+            self.assertEqual(self.find(render.full_code(name)[:6]), name)  # a longer prefix works too
+        self.assertEqual(self.find(codes["nwx/mlp"][:2]), [])  # under 3 characters is not a code
+
+
+class CodeTest(unittest.TestCase):
+    def test_fixed_and_safe(self):
+        self.assertEqual(render.full_code("nwx/mlp"), render.full_code("nwx/mlp"))
+        self.assertEqual(render.full_code("nwx/keceli")[:3], "8xw")  # same everywhere, forever
+        for n in ("a/b", "m1pro/agenthubcode", "x" * 80):
+            f = render.full_code(n)
+            self.assertEqual(len(f), 16)
+            self.assertFalse(set(f) & set("ilou"))
+
+    def test_lengthens_only_on_clash(self):
+        names = ["h/p%d" % i for i in range(3000)]  # enough to force some 3-character clashes
+        codes = render.short_codes([{"agent": n} for n in names])
+        self.assertEqual(len(set(codes.values())), len(names))
+        self.assertIn(3, {len(c) for c in codes.values()})
+        self.assertTrue(any(len(c) > 3 for c in codes.values()))
+        for n, c in codes.items():
+            self.assertTrue(render.full_code(n).startswith(c))
+            if len(c) > 3:
+                self.assertTrue(any(o != n and render.full_code(o).startswith(c[:-1]) for o in names))
+
+    def test_shown_in_ls_and_registry(self):
+        agents = [ag("nwx/mlp", "active"), ag("si/docs", "idle")]
+        code = render.short_codes(agents)["nwx/mlp"]
+        groups, _ = render.grouped(agents, NOW)
+        self.assertTrue(any(l.startswith("  ● %s  nwx/mlp" % code) for l in term.ls_lines(groups, ["working"], NOW, style())))
+        reg = render.render(agents, NOW)
+        self.assertIn("| `` %s `` | nwx/mlp |" % code, reg)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -380,7 +380,7 @@ duplicate it in every session.
 ## 8. `REGISTRY.md` and the Action
 
 **`REGISTRY.md`** is rebuilt on every publish, so it is current within seconds of any state change.
-Columns: name, harness, state, `last_seen` (UTC), summary, resume command, link to the agent's open
+Columns: short code, name, harness, state, `last_seen` (UTC), summary, resume command, link to the agent's open
 issues. Deterministic output. Groups:
 1. **Needs you** — `waiting`, or has an open `needs-human` issue.
 2. **Working** — `active` (marked `stale` if silent for more than 2 h).
@@ -391,7 +391,10 @@ Older `stopped`/`done` agents are left off the page (folders stay; show a count)
 groups 1–3; `--all` shows everything. Added after v0: `ls` prints one aligned line per agent (colour
 only on a terminal, `NO_COLOR` honoured, summaries cut to the terminal width) and leaves out resume
 commands unless asked (`ls -r`); `resume <agent>` prints one agent's command, matching the full name,
-the project part, or a unique substring.
+the project part, the short code, or a unique substring. The short code is the first column of `ls`
+and of `REGISTRY.md`: Crockford base32 of the SHA-256 of the agent name, cut to the shortest prefix
+(at least 3) that no other agent in the data repo shares. Being a hash, it needs no coordination
+between machines and never changes; it only grows a character if a clash appears.
 
 **The Action** runs **every 4 hours on a schedule only**. Its single job is to rebuild `REGISTRY.md`
 so `stale` marks appear when no agent is publishing. It opens no issues. It checks out the code repo at

@@ -20,7 +20,7 @@ MODEL_HELP = """model commands:
   done "one line"       the task is finished
 human commands:
   ls [-a] [-r]          what runs where (-a: also stopped/done, -r: resume commands)
-  resume <agent>        print the command that gets back to an agent
+  resume <code|agent>   print the command that gets back to an agent
   inbox [--agent A] [--peek]
   doctor                check this machine
   setup-remote <alias>  set up another machine over ssh      (refuses inside an agent session)
@@ -116,7 +116,7 @@ def cmd_ls(a):
     elif hidden:
         notes.append("%d older than %d days hidden" % (hidden, render.KEEP_DAYS))
     if not a.resume:
-        notes.append("resume commands: ls -r, or resume <agent>")
+        notes.append("resume commands: ls -r, or resume <code>")
     if ignored:
         notes.append("%d invalid status files ignored" % ignored)
     queued = len(publish.pending(host))
@@ -352,7 +352,7 @@ def build_parser():
     s.add_argument("-r", "--resume", action="store_true", help="show each agent's resume command")
     s.set_defaults(fn=cmd_ls)
     s = sub.add_parser("resume", help="print the command that gets back to an agent")
-    s.add_argument("agent", help="full name (host/project) or a unique part of it")
+    s.add_argument("agent", help="code from ls, full name (host/project), or a unique part of the name")
     s.set_defaults(fn=cmd_resume)
 
     s = sub.add_parser("publish", help="(internal) publish queued operations")

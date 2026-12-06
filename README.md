@@ -23,7 +23,7 @@ The full design is in [agenthub-DESIGN.md](agenthub-DESIGN.md).
 | Set up the first machine | `git clone https://github.com/keceli/AgentHubCode && AgentHubCode/install`, paste the token once |
 | Set up every other machine | `agenthub setup-remote <ssh-alias>` from a machine already set up |
 | See what is running where | Open `REGISTRY.md` in the data repo on GitHub (the phone works), or run `ahub ls` |
-| Get back to an agent | `ahub resume <agent>` prints the command (or copy it from the agent's row in `REGISTRY.md`) |
+| Get back to an agent | `ahub resume <code>` prints the command; the code is the short id in the first column of `ahub ls` and `REGISTRY.md` |
 | Know when an agent needs me | Nothing: the issue is assigned to me and mentions me, so GitHub notifies my phone |
 | Answer an agent | Comment on the issue |
 | Tell an agent something | Open an issue titled `polaris/mlp: …` (or `all: …`), or add the label `to:polaris/mlp` |
@@ -39,7 +39,10 @@ unless something else is already called `ahub`.
 Other human commands:
 
 - `ahub ls -a` also lists stopped and finished agents; `ahub ls -r` adds each agent's resume command.
-- `ahub resume <agent>` takes the full name (`nwx/mlp`) or a unique part of it (`mlp`).
+- `ahub resume <code>` also takes the full name (`nwx/mlp`) or a unique part of it (`mlp`).
+
+Each agent's code (`8xw`) is a hash of its name: the same on every machine and never changes. It is
+3 characters, longer only when two agents would share one.
 - `agenthub inbox` shows hub messages.
 - `agenthub doctor` checks this machine: token expiry, hooks, clone, queue.
 - `agenthub rotate` replaces the token here and on every known host.

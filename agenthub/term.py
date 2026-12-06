@@ -72,8 +72,10 @@ def _cut(text: str, room: int, st: Style) -> str:
     return text[: max(0, room - len(e))] + e
 
 
-def ls_lines(groups: dict, shown: list, now: float, st: Style, resume: bool = False) -> list:
+def ls_lines(groups: dict, shown: list, now: float, st: Style, resume: bool = False, codes: dict = None) -> list:
     rows = [a for k in shown for a in groups[k]]
+    codes = codes or render.short_codes([a for k in groups for a in groups[k]])
+    w_code = max([len(codes[a["agent"]]) for a in rows] + [render.CODE_MIN])
     w_name = max([len(a["agent"]) for a in rows] + [5])
     w_harn = max([len(HARNESS_SHORT.get(a.get("harness", ""), a.get("harness", ""))) for a in rows] + [6])
     w_state = max([len(state_text(a, now)) for a in rows] + [5])
@@ -91,11 +93,11 @@ def ls_lines(groups: dict, shown: list, now: float, st: Style, resume: bool = Fa
             harn = HARNESS_SHORT.get(a.get("harness", ""), a.get("harness", ""))
             stxt = state_text(a, now)
             when = age(a.get("last_seen", ""), now)
-            used = 2 + 1 + 1 + w_name + 2 + w_harn + 2 + w_state + 2 + 4 + 2
+            used = 2 + 1 + 1 + w_code + 2 + w_name + 2 + w_harn + 2 + w_state + 2 + 4 + 2
             summary = _cut(a.get("summary", ""), st.width - used if st.width else 0, st)
             state_code = "0" if key == "idle" else colour
-            out.append("  %s %s  %s  %s  %s  %s" % (
-                st.marker(key), st(a["agent"].ljust(w_name), "1"), st(harn.ljust(w_harn), "2"),
+            out.append("  %s %s  %s  %s  %s  %s  %s" % (
+                st.marker(key), st(codes[a["agent"]].ljust(w_code), colour), st(a["agent"].ljust(w_name), "1"), st(harn.ljust(w_harn), "2"),
                 st(stxt.ljust(w_state), state_code), st(when.rjust(4), "2"), summary))
             if resume:
                 cmd = render.resume_command(a)
@@ -107,13 +109,14 @@ def ls_lines(groups: dict, shown: list, now: float, st: Style, resume: bool = Fa
 
 
 def find_agent(agents: list, query: str) -> tuple:
-    """(agent dict or None, candidate names). Exact name, else the project part, else a unique substring."""
-    q = query.strip().lower()
-    for a in agents:
-        if a["agent"].lower() == q:
-            return a, [a["agent"]]
-    for test in (lambda n: n.split("/", 1)[-1] == q, lambda n: q in n):
-        hits = [a for a in agents if test(a["agent"].lower())]
+    """(agent dict or None, candidate names). In order: the exact name, the project part, the short code
+    (any prefix of at least CODE_MIN characters of the full code), a substring of the name."""
+    q = query.strip().lower()  # agent names and codes are lowercase
+    for test in (lambda n: n == q,
+                 lambda n: n.split("/", 1)[-1] == q,
+                 lambda n: len(q) >= render.CODE_MIN and render.full_code(n).startswith(q),
+                 lambda n: q in n):
+        hits = [a for a in agents if test(a["agent"])]
         if len(hits) == 1:
             return hits[0], [hits[0]["agent"]]
         if hits:
