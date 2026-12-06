@@ -584,6 +584,25 @@ class InstallTest(Env):
         with open(other) as f:
             self.assertIn("someone else", f.read())
 
+    def test_yes_answers_every_question(self):
+        self.assertEqual(self.run_install("--no-hooks").returncode, 0)  # token and host now configured
+        os.makedirs(os.path.join(os.environ["HOME"], ".claude"))
+        e = dict(os.environ)
+        e.pop("AGENTHUB_HOST")
+        e["PATH"] = os.path.join(os.environ["HOME"], ".local", "bin") + os.pathsep + os.environ["PATH"]
+        run = lambda *x: subprocess.run([os.path.join(ROOT, "install")] + list(x), env=e, stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        p = run("-y", "--no-clone")  # stdin is empty: any question would fail with EOF
+        out = p.stdout.decode()
+        self.assertEqual(p.returncode, 0, out + p.stderr.decode())
+        self.assertIn("keeping the configured one (-y)", out)
+        self.assertIn("claude-code: proposed change", out)  # the diff is still shown
+        self.assertIn("applying it (-y", out)
+        with open(os.path.join(os.environ["HOME"], ".claude", "settings.json")) as f:
+            self.assertIn("agenthub", f.read())
+        p = run("-y", "--no-clone")
+        self.assertIn("claude-code hooks: up to date", p.stdout.decode())
+
     def test_refuses_to_shadow(self):
         b = os.path.join(os.environ["HOME"], ".local", "bin")
         os.makedirs(b)

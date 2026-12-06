@@ -118,7 +118,7 @@ def setup_remote(cfg: dict, alias: str, host: str | None, options: dict, yes: bo
 
 # ---------------------------------------------------------------- upgrade
 
-def upgrade(cfg: dict, remote: str | None, source: str | None, pull: bool) -> int:
+def upgrade(cfg: dict, remote: str | None, source: str | None, pull: bool, yes: bool = False) -> int:
     util.require_human("agenthub upgrade")
     if remote:
         _check_alias(remote)
@@ -140,6 +140,8 @@ def upgrade(cfg: dict, remote: str | None, source: str | None, pull: bool) -> in
     args = [os.path.join(src, "install"), "--upgrade"]
     if not sys.stdin.isatty():
         args.append("--no-prompt")
+    elif yes:
+        args.append("--yes")
     return subprocess.run(args).returncode
 
 

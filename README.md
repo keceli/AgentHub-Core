@@ -107,6 +107,10 @@ copies the code to `~/.local/share/agenthub/<commit>/`, links `~/.local/bin/agen
 data repo, offers the harness hooks and runs `agenthub doctor`. A working tree with uncommitted
 changes is installed under a `-dirty-` name, so install from a clean commit.
 
+Run it again at any time. `./install -y` (and `agenthub upgrade -y`) answers yes to every question: it
+keeps the configured token and applies the hook changes, still showing each diff and backing files up
+first. It asks only for a token when none is configured.
+
 On another machine, from one that is already set up:
 
 ```sh

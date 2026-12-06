@@ -24,7 +24,7 @@ human commands:
   inbox [--agent A] [--peek]
   doctor                check this machine
   setup-remote <alias>  set up another machine over ssh      (refuses inside an agent session)
-  upgrade [--remote A]  update the installed copy            (refuses inside an agent session)
+  upgrade [-y] [--remote A]  update the installed copy       (refuses inside an agent session)
   rotate                replace the token everywhere          (refuses inside an agent session)
   hooks install claude-code|codex|opencode [--dry-run]
 internal:
@@ -243,7 +243,7 @@ def cmd_setup_remote(a):
 
 def cmd_upgrade(a):
     from . import remote
-    return remote.upgrade(_cfg(), a.remote, a.source, not a.no_pull)
+    return remote.upgrade(_cfg(), a.remote, a.source, not a.no_pull, a.yes)
 
 
 def cmd_rotate(a):
@@ -337,6 +337,7 @@ def build_parser():
     s.add_argument("--remote", metavar="ALIAS")
     s.add_argument("--from", dest="source", metavar="PATH", help="AgentHubCode checkout (default: where it was installed from)")
     s.add_argument("--no-pull", action="store_true", help="do not git pull the checkout first")
+    s.add_argument("-y", "--yes", action="store_true", help="apply hook changes without asking (they are still shown)")
     s.set_defaults(fn=cmd_upgrade)
     s = sub.add_parser("rotate", help="(human) replace the token here and on every known host")
     s.add_argument("--token-stdin", action="store_true", help="read the new token from stdin")

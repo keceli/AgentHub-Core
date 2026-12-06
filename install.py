@@ -197,7 +197,7 @@ def configure(a) -> dict:
         cfg["data_repo"] = a.data_repo
     key = config.machine_key()
     host = a.host or cfg.get("host." + key) or config.sanitize(key, config.HOST_MAX)
-    if not a.no_prompt and not a.host and not cfg.get("host." + key):
+    if not a.no_prompt and not a.yes and not a.host and not cfg.get("host." + key):
         host = ask("Name for this machine (used in agent names, e.g. %s/myproject)" % host, host)
     host = config.sanitize(host, config.HOST_MAX)
     for k, v in cfg.items():
@@ -207,8 +207,9 @@ def configure(a) -> dict:
     if a.ssh_alias is not None:
         cfg["alias." + host] = a.ssh_alias
     if not a.no_prompt:
-        if cfg.get("token") and ask("A token is already configured. Keep it? (Y/n)", "y").lower().startswith("y"):
-            pass
+        if cfg.get("token") and (a.yes or ask("A token is already configured. Keep it? (Y/n)", "y").lower().startswith("y")):
+            if a.yes:
+                print("token: keeping the configured one (-y)")
         else:
             tok = getpass.getpass("Token of %s for %s (hidden): " % (cfg["bot_user"], cfg["data_repo"])).strip()
             if not tok:
@@ -254,6 +255,8 @@ def main() -> None:
     p.add_argument("--ssh-alias", help="how this machine is reached by ssh (empty for the local machine)")
     p.add_argument("--data-repo")
     p.add_argument("--no-prompt", action="store_true")
+    p.add_argument("-y", "--yes", action="store_true",
+                   help="answer yes to every yes/no question (diffs are still shown); a missing token is still asked for")
     p.add_argument("--no-clone", action="store_true")
     p.add_argument("--no-hooks", action="store_true", help="do not touch harness settings")
     p.add_argument("--merge-config", help="(setup-remote) shareable config to merge in")
@@ -291,25 +294,32 @@ def main() -> None:
     else:
         home = os.path.expanduser("~")
         if shutil.which("claude") or os.path.isdir(os.path.join(home, ".claude")):
-            install_hooks(wp, "claude-code", "~/.claude/settings.json (hooks and allow rules)", a.no_prompt)
+            install_hooks(wp, "claude-code", "~/.claude/settings.json (hooks and allow rules)", a.no_prompt, a.yes)
         if shutil.which("codex") or os.path.isdir(os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")):
-            install_hooks(wp, "codex", "~/.codex/hooks.json and ~/.codex/rules/agenthub.rules", a.no_prompt)
+            install_hooks(wp, "codex", "~/.codex/hooks.json and ~/.codex/rules/agenthub.rules", a.no_prompt, a.yes)
         xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
         if shutil.which("opencode") or os.path.isdir(os.path.join(xdg, "opencode")):
-            install_hooks(wp, "opencode", "~/.config/opencode/plugins/agenthub.js (a new plugin file)", a.no_prompt)
+            install_hooks(wp, "opencode", "~/.config/opencode/plugins/agenthub.js (a new plugin file)", a.no_prompt, a.yes)
     print("doctor:", flush=True)
     subprocess.run([wp, "doctor"], env=dict(os.environ, AGENTHUB_HOST=host))
 
 
-def install_hooks(wp: str, harness: str, what: str, no_prompt: bool) -> None:
-    """Show the change to the harness's files; apply it after confirmation (or directly with --no-prompt)."""
+def install_hooks(wp: str, harness: str, what: str, no_prompt: bool, yes: bool = False) -> None:
+    """Show the change to the harness's files; apply it after confirmation (directly with -y, after showing
+    it; silently with --no-prompt)."""
     def hooks_cmd(*extra):
-        return subprocess.run([wp, "hooks", "install", harness] + list(extra),
+        return subprocess.run([wp, "hooks", "install", harness] + list(extra), cwd=os.path.expanduser("~"),
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode()
     if not no_prompt:
+        preview = hooks_cmd("--dry-run")
+        if "(no change)" in preview.splitlines():
+            print("%s hooks: up to date" % harness)
+            return
         print("%s: proposed change to %s:" % (harness, what))
-        print(hooks_cmd("--dry-run"))
-        if not ask("Apply it (a backup is made first)? (y/N)", "n").lower().startswith("y"):
+        print(preview)
+        if yes:
+            print("applying it (-y; a backup is made first)")
+        elif not ask("Apply it (a backup is made first)? (y/N)", "n").lower().startswith("y"):
             print("%s hooks: not installed; run `agenthub hooks install %s` later" % (harness, harness))
             return
     print(hooks_cmd())
