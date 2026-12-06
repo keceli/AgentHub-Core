@@ -139,6 +139,28 @@ class SetupRemoteTest(RemoteEnv):
         self.assertEqual(self.cli("setup-remote", "lab1", "--yes").returncode, 0)
         self.assertEqual(config.load()["known_hosts"], "lab1")
 
+    def test_setup_remote_questions(self):
+        # Enter = yes (allow) for paths and excerpts, "n" for saved files, then confirm.
+        p = self.cli("setup-remote", "lab1", stdin=b"\nn\n\n\n")
+        out = p.stdout.decode()
+        self.assertEqual(p.returncode, 0, out)
+        self.assertIn("What may agents on lab1 share with", out)
+        self.assertIn("directory paths  full paths", out)
+        self.assertIn("file uploads     refused", out)
+        self.assertIn("inbox previews   shown", out)
+        rc = read_cfg(self.rhome("lab1"))
+        self.assertEqual(rc["artifacts.lab1"], "off")
+        self.assertNotIn("redact_cwd.lab1", rc)
+        self.assertNotIn("excerpts.lab1", rc)
+        # An option given on the command line is not asked again; "n" at the end cancels.
+        p = self.cli("setup-remote", "lab2", "--redact-cwd", stdin=b"\n\nn\n")
+        out = p.stdout.decode()
+        self.assertEqual(p.returncode, 1, out)
+        self.assertNotIn("Share full directory paths", out)
+        self.assertIn("directory paths  project names only", out)
+        self.assertIn("cancelled", out)
+        self.assertEqual(len(self.ssh_calls()), 1, "nothing sent to lab2")
+
     def test_setup_remote_keeps_other_machines_in_a_shared_home(self):
         cp = os.path.join(self.rhome("lab2"), ".config", "agenthub", "config")
         os.makedirs(os.path.dirname(cp))

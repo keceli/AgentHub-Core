@@ -81,6 +81,40 @@ def _ask_yn(prompt: str, default: bool = False) -> bool:
 
 # ---------------------------------------------------------------- setup-remote
 
+# option -> (question, value when answered no, summary label, summary when allowed / restricted).
+# Each question asks whether something may be shared, so "yes" always allows and is the default.
+SHARE_QUESTIONS = (
+    ("redact_cwd", "Share full directory paths instead of just project names?", "on",
+     "directory paths", "full paths", "project names only"),
+    ("artifacts", "Allow file uploads via `agenthub save`?", "off",
+     "file uploads", "allowed", "refused"),
+    ("excerpts", "Share inbox message previews instead of just titles?", "off",
+     "inbox previews", "shown", "titles only"),
+)
+
+
+def _ask_options(cfg: dict, alias: str, host: str, options: dict):
+    """Ask what agents on the new machine may share; returns the options, or None if cancelled."""
+    repo = config.repo_web_url(cfg).replace("https://github.com/", "") or cfg.get("data_repo", "the data repo")
+    print("Setting up %s. Agents there will be named %s/<project> (change with --host NAME)." % (alias, host))
+    print()
+    print("What may agents on %s share with %s?" % (alias, repo))
+    print('Press Enter to accept the default (Yes), or type "n" to restrict')
+    print("sharing for privacy or security reasons.")
+    print()
+    out = dict(options)
+    for n, (opt, q, off, *_rest) in enumerate(SHARE_QUESTIONS, 1):
+        if opt not in out and not _ask_yn("%d. %s" % (n, q), True):
+            out[opt] = off
+    print()
+    print("Summary for %s:" % alias)
+    print("  %-16s %s/<project>" % ("agent names", host))
+    for opt, _q, off, label, allowed, restricted in SHARE_QUESTIONS:
+        print("  %-16s %s" % (label, restricted if out.get(opt) == off else allowed))
+    print()
+    return out if _ask_yn("Set up %s now?" % alias, True) else None
+
+
 def setup_remote(cfg: dict, alias: str, host: str | None, options: dict, yes: bool) -> int:
     util.require_human("agenthub setup-remote")
     _check_alias(alias)
@@ -88,17 +122,8 @@ def setup_remote(cfg: dict, alias: str, host: str | None, options: dict, yes: bo
     if not cfg.get("token"):
         raise RemoteError("this machine has no token in its config; run the installer here first")
     if not yes:
-        print("Setting up %s (agents there will be named %s/<project>)." % (alias, host))
-        print("Before enabling a lab or HPC machine, make sure publishing paths and status lines from it to the\n"
-              "data repo is allowed (Argonne/ALCF policy).")
-        for opt, q in (("redact_cwd", "Publish only project names, not full paths (redact_cwd)?"),
-                       ("artifacts", "Turn artifacts off on this machine?"),
-                       ("excerpts", "Show only message titles, no excerpts, in agents' inboxes?")):
-            if opt not in options:
-                on = _ask_yn(q)
-                if on:
-                    options[opt] = "on" if opt == "redact_cwd" else "off"
-        if not _ask_yn("Proceed with %s?" % alias, True):
+        options = _ask_options(cfg, alias, host, options)
+        if options is None:
             print("cancelled")
             return 1
     args = ["--no-prompt", "--host", host, "--ssh-alias", alias, "--merge-config", "config.incoming"]
@@ -110,7 +135,7 @@ def setup_remote(cfg: dict, alias: str, host: str | None, options: dict, yes: bo
         if alias not in kh:
             cfg["known_hosts"] = ",".join(kh + [alias])
             config.save(cfg)
-        print("%s is set up; it is now a known host (rotate re-sends the token to it)." % alias)
+        print("%s is set up. `agenthub rotate` on this machine will also send it a new token." % alias)
     else:
         print("setup of %s failed (exit %d); it is safe to re-run." % (alias, rc))
     return rc

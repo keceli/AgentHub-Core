@@ -331,7 +331,7 @@ def build_parser():
     s.add_argument("--redact-cwd", action="store_true", help="publish only project names, not paths")
     s.add_argument("--no-artifacts", action="store_true")
     s.add_argument("--no-excerpts", action="store_true", help="inbox shows titles only")
-    s.add_argument("--yes", action="store_true", help="do not ask; use the options given")
+    s.add_argument("-y", "--yes", action="store_true", help="do not ask; use the options given (defaults: publish everything)")
     s.set_defaults(fn=cmd_setup_remote)
     s = sub.add_parser("upgrade", help="(human) update the installed copy here, or on --remote ALIAS")
     s.add_argument("--remote", metavar="ALIAS")

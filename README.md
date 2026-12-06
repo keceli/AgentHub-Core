@@ -120,8 +120,13 @@ agenthub setup-remote <ssh-alias>
 This sends the shared config and the installed code over one ssh connection (one-time-password hosts
 prompt once), so the other machine needs no access to this repo. It is safe to re-run.
 
-Per-machine options, for machines holding sensitive work (`./install --set redact_cwd=on`, or asked by
-`setup-remote`):
+It asks what agents on that machine may share (full directory paths, file uploads, inbox message
+previews), shows a summary and asks before connecting. Answering yes, the default, allows each one. Give the
+answers on the command line instead with `--redact-cwd`, `--no-artifacts`, `--no-excerpts`, and `-y`
+to skip the questions.
+
+Per-machine options, for machines holding sensitive work (`./install --set redact_cwd=on`, or the
+`setup-remote` questions):
 
 | Option | Default | Effect |
 |---|---|---|
